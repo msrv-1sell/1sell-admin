@@ -3,6 +3,7 @@
 Исходный код доступен по [лицензии MIT](LICENSE).
 
 Контракт [Core OpenAPI](contracts/http/core.openapi.yaml) и его схемы DTO входят в репозиторий.
+`npm test` сверяет версию, состав DTO и SHA-256 файлов с [манифестом](contracts/core-openapi.lock.json). При синхронизации с Core обновляйте YAML, дерево DTO и манифест вместе.
 
 Для сборки нужен Node.js 24 LTS. Кабинет запускается на порту 4000.
 

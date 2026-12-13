@@ -1,10 +1,33 @@
 import { cookies } from 'next/headers';
+import { orderChannels } from './order-channels';
+
+export { orderChannels } from './order-channels';
+export { orderStatusLabel } from './order-status';
 
 export type Shop = { tenant_id: string; name: string; role: 'owner' | 'staff' };
 export type Access = Shop & { operations: string[] };
+type CatalogGalleryItem = { id: string; preview_url: string | null; kind: 'image' | 'video' };
+export type CatalogGallery = {
+  version: string;
+  items: CatalogGalleryItem[];
+};
+export type SpecificationScalar = string | number | boolean;
+export type SpecificationValue = SpecificationScalar | SpecificationScalar[] | null;
+export type ManualSpecification = {
+  value: SpecificationValue;
+  removed: boolean;
+  import_state: 'unavailable' | 'missing' | 'available';
+  imported_value: SpecificationValue;
+};
+export type CatalogSpecifications = {
+  version: string;
+  values: Record<string, SpecificationValue>;
+  manual?: Record<string, ManualSpecification>;
+};
 
 export const accessCookie = process.env.NODE_ENV === 'production' ? '__Host-1sell-access' : '1sell-access';
 export const seller = '/seller/shops';
+export const sellerOnboarding = '/seller/onboarding';
 
 function segment(id: string) {
   if (!id || id === '.' || id === '..' || /[/\\]/.test(id)) throw new CoreError(400);
@@ -13,6 +36,24 @@ function segment(id: string) {
 
 export const shopApi = (tenant: string) => `${seller}/${segment(tenant)}`;
 export const shopHref = (tenant: string) => `/shops/${segment(tenant)}`;
+
+export function catalogSearch(value: unknown) {
+  return typeof value === 'string' ? value.trim().slice(0, 128) : '';
+}
+
+export type ShopPageQuery = Partial<Record<'catalog' | 'orders' | 'channel' | 'q' | 'category' | 'min_price' | 'max_price', string | string[]>>;
+export const catalogFilterNames = ['q', 'category', 'min_price', 'max_price'] as const;
+
+export function shopPageFilters(query: ShopPageQuery) {
+  const price = (value: string | string[] | undefined) => typeof value === 'string'
+    ? value.trim().slice(0, 24).replace(',', '.')
+    : '';
+  return {
+    catalog: String(offset(query.catalog)), orders: String(offset(query.orders)), channel: orderChannel(query.channel),
+    q: catalogSearch(query.q), category: typeof query.category === 'string' ? query.category.slice(0, 517) : '',
+    min_price: price(query.min_price), max_price: price(query.max_price),
+  };
+}
 
 export class CoreError extends Error {
   constructor(public status: number) {
@@ -37,7 +78,7 @@ export function failure(error: unknown) {
 
 export async function core<T>(
   path: string,
-  { method = 'GET', body, token }: { method?: string; body?: object; token?: string } = {},
+  { method = 'GET', body, token, timeout = 10000 }: { method?: string; body?: object; token?: string; timeout?: number } = {},
 ): Promise<T> {
   const base = process.env.CORE_BASE_URL;
   if (!base) throw new CoreError(503);
@@ -51,7 +92,7 @@ export async function core<T>(
     body: multipart ? body : body && JSON.stringify(body),
     cache: 'no-store',
     redirect: 'error',
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new CoreError(response.status);
   return response.status === 204 ? undefined as T : await response.json() as T;
@@ -72,4 +113,23 @@ export function offset(value: string | string[] | undefined) {
   if (typeof value !== 'string' || !/^\d+$/.test(value)) return 0;
   const number = Number(value);
   return number <= 2_147_483_547 ? number : 0;
+}
+
+const fulfillmentSteps: Record<string, string> = { paid: 'packed', packed: 'shipped', shipped: 'delivered' };
+
+export function nextFulfillment(status: string, channel: string | null) {
+  if (channel !== 'web' && orderChannel(channel)) {
+    return ['new', 'processing', 'paid'].includes(status) ? 'packed' : null;
+  }
+  return Object.hasOwn(fulfillmentSteps, status) ? fulfillmentSteps[status] : null;
+}
+
+export function orderChannel(value: unknown) {
+  return typeof value === 'string' && Object.hasOwn(orderChannels, value) ? value : '';
+}
+
+export function ordersQuery(limit: number, pageOffset: number, channel: string) {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(pageOffset) });
+  if (channel) query.set('channel', channel);
+  return query;
 }

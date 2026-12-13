@@ -1,5 +1,5 @@
 /** @type {import('next').NextConfig} */
 export default {
   reactStrictMode: true,
-  experimental: { useTypeScriptCli: false }
+  experimental: { useTypeScriptCli: false, serverActions: { bodySizeLimit: '11mb' } }
 };

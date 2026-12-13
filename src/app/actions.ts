@@ -3,9 +3,21 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { accessCookie, checkAccess, core, CoreError, failure, seller, sellerToken, shopApi, shopHref, type Shop } from './core';
+import { CATALOG_UPLOAD_LIMITS } from './catalog-media';
+import { agentBlocks, canManageSyncRetries, isAgentReadBlock, type AgentReport } from './agent-panel-data';
+import { navigationTargets, type NavigationTarget } from './appearance-data';
+import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
+import { accessCookie, checkAccess, core, CoreError, failure, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
 
-export type FormResult = { message: string; secret?: string };
+export type FormResult = {
+  message: string;
+  secret?: string;
+  agentReport?: AgentReport;
+  gallery?: CatalogGallery;
+  galleryConflict?: boolean;
+  specifications?: CatalogSpecifications;
+  specificationsConflict?: boolean;
+};
 
 const cookieOptions = {
   httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/',
@@ -17,6 +29,130 @@ function field(data: FormData, name: string, max: number, trim = true) {
   const value = trim ? raw.trim() : raw;
   if (!value || value.length > max) throw new CoreError(400);
   return value;
+}
+
+export async function changeAgentAccess(tenant: string, operation: 'settings' | 'issue' | 'revoke',
+    _: FormResult, data: FormData): Promise<FormResult> {
+  try {
+    const token = await sellerToken();
+    const base = `${shopApi(tenant)}/assistant`;
+    const blocks = data.getAll('blocks');
+    if (blocks.some(block => typeof block !== 'string' || !Object.hasOwn(agentBlocks, block))) throw new CoreError(400);
+    if (operation !== 'revoke' && blocks.includes('sync_retry')) {
+      if (!blocks.includes('sync')) return { message: `Для подготовки повтора выберите также «${agentBlocks.sync}».` };
+      const shop = await checkAccess(tenant, token, 'integrations.manage');
+      if (shop.tenant_id !== tenant || !canManageSyncRetries(shop)) throw new CoreError(403);
+    }
+    if (operation === 'settings') {
+      await core(base, { method: 'PUT', token, body: { blocks } });
+      revalidatePath(shopHref(tenant));
+      return { message: 'Настройки доступа сохранены для кабинета и MCP.' };
+    }
+    if (operation === 'issue') {
+      const grant = await core<{ token: string }>(`${base}/mcp-grants`, { method: 'POST', token, body: { blocks } });
+      revalidatePath(shopHref(tenant));
+      return { message: 'Токен MCP действует 8 часов. Скопируйте его при выдаче.', secret: grant.token };
+    }
+    const grant = field(data, 'grant', 36);
+    await core(`${base}/mcp-grants/${encodeURIComponent(grant)}`, { method: 'DELETE', token });
+    revalidatePath(shopHref(tenant));
+    return { message: 'Доступ MCP отозван.' };
+  } catch (error) {
+    return { message: failure(error) };
+  }
+}
+
+export async function requestAgentReport(tenant: string, _: FormResult, data: FormData): Promise<FormResult> {
+  try {
+    const token = await sellerToken();
+    const base = `${shopApi(tenant)}/assistant`;
+    const block = field(data, 'block', 16);
+    let agentReport: AgentReport;
+    if (block === 'question') {
+      agentReport = await core(`${base}/ask`, { method: 'POST', token, body: { text: field(data, 'query', 240) }, timeout: 27000 });
+    } else if (block === 'sync_details') {
+      const filters = parseSyncFilters(Object.fromEntries(syncFilterNames.map(name => {
+        const values = data.getAll(name);
+        return [name, values.length > 1 ? values : values[0]];
+      })));
+      if (!filters) throw new CoreError(400);
+      agentReport = await core(`${base}/report/sync`, { method: 'POST', token, body: filters });
+      if (agentReport.block !== 'sync' || agentReport.detail !== true) throw new CoreError(502);
+    } else {
+      if (!isAgentReadBlock(block)) throw new CoreError(400);
+      const query = data.get('query');
+      agentReport = await core(`${base}/report/${block}`, { method: 'POST', token,
+        body: { query: typeof query === 'string' ? query.trim().slice(0, 128) : '' } });
+    }
+    if (!isAgentReadBlock(agentReport.block)) throw new CoreError(502);
+    if (agentReport.block === 'sync' && agentReport.detail === true) agentReport = selectSyncDetail(agentReport);
+    return { message: '', agentReport };
+  } catch (error) {
+    return { message: failure(error) };
+  }
+}
+
+export async function changeAppearance(tenant: string, operation: 'draft' | 'image' | 'suggest' | 'publish' | 'restore',
+    _: FormResult, data: FormData): Promise<FormResult> {
+  function optional(name: string, max: number) {
+    const raw = data.get(name);
+    if (raw === null) return null;
+    if (typeof raw !== 'string' || raw.length > max) throw new CoreError(400);
+    return raw.trim() || null;
+  }
+  try {
+    const token = await sellerToken();
+    const shop = shopApi(tenant);
+    const base = `${shop}/appearance`;
+    const draftVersion = optional('draft_version', 36);
+    const publishedVersion = optional('published_version', 36);
+    let message: string;
+    if (operation === 'draft') {
+      const navigation = (Object.keys(navigationTargets) as NavigationTarget[]).flatMap(target => {
+        const label = optional(`navigation_${target}`, 32);
+        return label ? [{ target, label }] : [];
+      });
+      await core(`${base}/draft`, { method: 'PUT', token, body: {
+        expected_draft_version: draftVersion,
+        settings: {
+          theme: field(data, 'theme', 7), accent: field(data, 'accent', 7),
+          brand: optional('brand', 100), headline: optional('headline', 100), description: optional('description', 320),
+          logo_url: data.has('remove_logo') ? null : optional('logo_url', 1024),
+          cover_url: data.has('remove_cover') ? null : optional('cover_url', 1024), navigation,
+        },
+      } });
+      message = 'Черновик сохранён.';
+    } else if (operation === 'image') {
+      const photo = data.get('photo');
+      if (!(photo instanceof File) || !photo.size) throw new CoreError(400);
+      if (photo.size > CATALOG_UPLOAD_LIMITS.photo) throw new CoreError(413);
+      const body = new FormData();
+      body.set('kind', field(data, 'kind', 9));
+      body.set('photo', photo);
+      if (draftVersion) body.set('expected_draft_version', draftVersion);
+      await core(`${base}/draft/image`, { method: 'POST', token, body });
+      message = 'Изображение добавлено в черновик.';
+    } else if (operation === 'suggest') {
+      await core(`${shop}/assistant/appearance-draft`, { method: 'POST', token, timeout: 27000,
+        body: { expected_draft_version: draftVersion, text: field(data, 'description_for_ai', 240) } });
+      message = 'Помощник обновил черновик. Проверьте предпросмотр.';
+    } else {
+      if (!data.has('confirmed')) throw new CoreError(400);
+      const body = operation === 'publish'
+        ? { draft_version: draftVersion, expected_published_version: publishedVersion, confirmed: true }
+        : { target_version: data.get('target_version') === 'default' ? null : field(data, 'target_version', 36),
+          expected_published_version: publishedVersion, confirmed: true };
+      await core(`${base}/${operation}`, { method: 'POST', token, body });
+      message = operation === 'publish' ? 'Оформление опубликовано.' : 'Оформление восстановлено.';
+    }
+    revalidatePath(`${shopHref(tenant)}/appearance`);
+    return { message };
+  } catch (error) {
+    if (error instanceof CoreError && error.status === 409) {
+      return { message: 'Версия оформления уже изменилась. Обновите страницу и проверьте черновик.' };
+    }
+    return { message: failure(error) };
+  }
 }
 
 export async function emailCode(action: 'send' | 'confirm', _: FormResult, data: FormData): Promise<FormResult> {
@@ -66,6 +202,71 @@ export async function logout() {
   redirect('/');
 }
 
+export async function registerSeller(_: FormResult, data: FormData): Promise<FormResult> {
+  try {
+    const config = await core<{ domain: string | null }>(sellerOnboarding);
+    if (!config.domain) throw new CoreError(404);
+    const { access_token: token, expires_in: ttl } = await core<{ access_token: string; expires_in: number }>(
+      '/auth/register', { method: 'POST', body: { email: field(data, 'email', 254), password: field(data, 'password', 1024, false) } },
+    );
+    if (!token || !Number.isSafeInteger(ttl) || ttl <= 0) throw new CoreError(502);
+    (await cookies()).set(accessCookie, token, { ...cookieOptions, maxAge: ttl });
+  } catch (error) {
+    if (error instanceof CoreError && error.status === 409) {
+      return { message: 'На эту почту уже зарегистрирована учётная запись. Войдите в неё.' };
+    }
+    return { message: failure(error) };
+  }
+  redirect('/');
+}
+
+export async function requestShopCode(): Promise<FormResult> {
+  try {
+    await core(`${sellerOnboarding}/code`, { method: 'POST', token: await sellerToken() });
+    return { message: 'Запрос принят. Проверьте почту учётной записи.' };
+  } catch (error) {
+    return { message: failure(error) };
+  }
+}
+
+export async function createShop(_: FormResult, data: FormData): Promise<FormResult> {
+  let destination: string;
+  try {
+    const created = await core<Shop>(`${sellerOnboarding}/shop`, {
+      method: 'POST', token: await sellerToken(),
+      body: { name: field(data, 'name', 120), slug: field(data, 'slug', 63), code: field(data, 'code', 4) },
+    });
+    destination = shopHref(created.tenant_id);
+  } catch (error) {
+    if (error instanceof CoreError && error.status === 409) {
+      return { message: 'Адрес занят или вы уже создали магазин самостоятельно.' };
+    }
+    if (error instanceof CoreError && error.status === 422) {
+      return { message: 'Проверьте адрес и код из письма. Если код истёк, запросите новый.' };
+    }
+    return { message: failure(error) };
+  }
+  redirect(destination);
+}
+
+export async function requestProInvoice(tenant: string, _: FormResult, data: FormData): Promise<FormResult> {
+  try {
+    await core(`${shopApi(tenant)}/hosting/invoices`, {
+      method: 'POST', token: await sellerToken(), body: {
+        amount_kopecks: field(data, 'amount_kopecks', 12),
+        period_start: field(data, 'period_start', 48), period_end: field(data, 'period_end', 48),
+      },
+    });
+    revalidatePath(shopHref(tenant));
+    return { message: 'Счёт за SaaS выставлен.' };
+  } catch (error) {
+    if (error instanceof CoreError && error.status === 409) {
+      return { message: 'Условия изменились. Обновите страницу и проверьте сумму и период.' };
+    }
+    return { message: failure(error) };
+  }
+}
+
 export async function acceptInvitation(_: FormResult, data: FormData): Promise<FormResult> {
   let destination: string;
   try {
@@ -81,12 +282,53 @@ export async function acceptInvitation(_: FormResult, data: FormData): Promise<F
   redirect(destination);
 }
 
-type Change = 'invite' | 'revoke' | 'product' | 'photo' | 'fulfillment' | 'psp' | 'sale';
+type Change = 'invite' | 'revoke' | 'product' | 'variant' | 'variant-attributes' | 'variant-photo' | 'photo'
+  | 'product-specifications' | 'variant-specifications'
+  | 'variant-gallery-upload' | 'variant-gallery-save' | 'product-gallery-upload' | 'product-gallery-save'
+  | 'fulfillment' | 'psp' | 'sale';
 
 const permission: Record<Change, string> = {
-  invite: 'staff.manage', revoke: 'staff.manage', product: 'catalog.write', photo: 'catalog.write',
+  invite: 'staff.manage', revoke: 'staff.manage', product: 'catalog.write', variant: 'catalog.write', photo: 'catalog.write',
+  'variant-attributes': 'catalog.write', 'variant-photo': 'catalog.write',
+  'product-specifications': 'catalog.write', 'variant-specifications': 'catalog.write',
+  'variant-gallery-upload': 'catalog.write', 'variant-gallery-save': 'catalog.write',
+  'product-gallery-upload': 'catalog.write', 'product-gallery-save': 'catalog.write',
   fulfillment: 'orders.write', psp: 'integrations.manage', sale: 'sale.manage',
 };
+
+function offerTerms(data: FormData) {
+  const price = field(data, 'price', 13).replace(',', '.');
+  const stock = field(data, 'stock', 9);
+  if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(price) || Number(price) <= 0 || !/^\d{1,9}$/.test(stock)) {
+    throw new CoreError(400);
+  }
+  return { price, stock: Number(stock) };
+}
+
+function existingVariant(data: FormData) {
+  return new URLSearchParams({
+    external_id: field(data, 'external_id', 128, false), offer_id: field(data, 'offer_id', 64, false),
+  });
+}
+
+function galleryRequest(data: FormData, variant: boolean) {
+  return variant ? ['/catalog/variant/gallery', existingVariant(data)] as const
+    : ['/catalog/gallery', new URLSearchParams({ external_id: field(data, 'external_id', 128, false) })] as const;
+}
+
+function changedVariantAxes(data: FormData) {
+  const changes: Partial<Record<'color' | 'size', string | null>> = {};
+  for (const axis of ['color', 'size'] as const) {
+    const raw = data.get(axis);
+    const previous = data.get(`saved_${axis}`);
+    if (typeof raw !== 'string') throw new CoreError(400);
+    const value = raw.trim();
+    if (typeof previous === 'string' && value === previous.trim()) continue;
+    if (value.length > 80) throw new CoreError(400);
+    changes[axis] = value || null;
+  }
+  return changes;
+}
 
 export async function changeShop(tenant: string, change: Change, _: FormResult, data: FormData): Promise<FormResult> {
   try {
@@ -109,28 +351,96 @@ export async function changeShop(tenant: string, change: Change, _: FormResult, 
       case 'product': {
         const externalId = field(data, 'external_id', 128);
         const title = field(data, 'title', 255);
-        let offer: { sku: string; price: string; stock: number } | undefined;
-        if (['sku', 'price', 'stock'].some(name => Boolean(data.get(name)))) {
-          const sku = field(data, 'sku', 128);
-          const price = field(data, 'price', 13).replace(',', '.');
-          const stock = field(data, 'stock', 9);
-          if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(price) || Number(price) <= 0 || !/^\d{1,9}$/.test(stock)) {
-            throw new CoreError(400);
-          }
-          offer = { sku, price, stock: Number(stock) };
-        }
+        const offer = ['sku', 'price', 'stock'].some(name => Boolean(data.get(name)))
+          ? { sku: field(data, 'sku', 128), ...offerTerms(data) } : undefined;
         await core(`${path}/catalog`, {
           method: 'PUT', token, body: {
             external_id: externalId, title, offer,
           },
         });
+        revalidatePath(`${shopHref(tenant)}/product`);
         break;
       }
-      case 'photo': {
+      case 'variant': {
+        const body = offerTerms(data);
+        if (data.has('offer_id')) {
+          await core(`${path}/catalog/variant?${existingVariant(data)}`, { method: 'PATCH', token, body });
+        } else {
+          const query = new URLSearchParams({ external_id: field(data, 'external_id', 128, false) });
+          await core(`${path}/catalog/variant?${query}`, {
+            method: 'PUT', token, body: { sku: field(data, 'sku', 128), ...body },
+          });
+        }
+        revalidatePath(`${shopHref(tenant)}/product`);
+        break;
+      }
+      case 'variant-attributes': {
+        await core(`${path}/catalog/variant/attributes?${existingVariant(data)}`, {
+          method: 'PATCH', token, body: changedVariantAxes(data),
+        });
+        revalidatePath(`${shopHref(tenant)}/product`);
+        return { message: 'Характеристики сохранены.' };
+      }
+      case 'product-specifications':
+      case 'variant-specifications': {
+        const variant = change === 'variant-specifications';
+        const query = variant ? existingVariant(data)
+          : new URLSearchParams({ external_id: field(data, 'external_id', 128, false) });
+        const operation = data.get('operation');
+        if (operation !== 'add' && operation !== 'edit' && operation !== 'remove' && operation !== 'restore') {
+          throw new CoreError(400);
+        }
+        const name = field(data, 'name', 80);
+        let value: unknown = null;
+        if (operation === 'add' || operation === 'edit') {
+          try {
+            value = JSON.parse(field(data, 'value', 18000));
+          } catch {
+            throw new CoreError(400);
+          }
+        }
+        const route = variant ? '/catalog/variant/specifications' : '/catalog/specifications';
+        const specifications = await core<CatalogSpecifications>(`${path}${route}?${query}`, {
+          method: 'PATCH', token, body: { expected_version: field(data, 'version', 64), operation, name, value },
+        });
+        const messages = { add: 'Характеристика сохранена.', edit: 'Характеристика сохранена.',
+          remove: 'Характеристика удалена.', restore: 'Возвращено значение из импорта.' };
+        return { message: messages[operation], specifications };
+      }
+      case 'variant-gallery-save':
+      case 'product-gallery-save': {
+        const [route, query] = galleryRequest(data, change === 'variant-gallery-save');
+        const gallery = await core<CatalogGallery>(`${path}${route}?${query}`, {
+          method: 'PATCH', token, body: { expected_version: field(data, 'version', 64), media_ids: data.getAll('media_id') },
+        });
+        return { message: 'Галерея сохранена.', gallery };
+      }
+      case 'variant-gallery-upload':
+      case 'product-gallery-upload': {
+        const type = data.has('video') ? 'video' : 'photo';
+        const file = data.get(type);
+        if (!(file instanceof File) || !file.size) throw new CoreError(400);
+        if (file.size > CATALOG_UPLOAD_LIMITS[type]) throw new CoreError(413);
+        const upload = new FormData();
+        upload.set(type, file);
+        const [route, query] = galleryRequest(data, change === 'variant-gallery-upload');
+        const gallery = await core<CatalogGallery>(`${path}${route}/${type}s?${query}`, {
+          method: 'POST', token, body: upload,
+        });
+        return { message: type === 'video' ? 'Видео добавлено.' : 'Фото добавлено.', gallery };
+      }
+      case 'photo':
+      case 'variant-photo': {
         const photo = data.get('photo');
         if (!(photo instanceof File) || !photo.size) throw new CoreError(400);
-        if (photo.size > 900 * 1024) throw new CoreError(413);
+        if (photo.size > CATALOG_UPLOAD_LIMITS.photo) throw new CoreError(413);
         const upload = new FormData();
+        if (change === 'variant-photo') {
+          upload.set('photo', photo);
+          await core(`${path}/catalog/variant/photo?${existingVariant(data)}`, { method: 'POST', token, body: upload });
+          revalidatePath(`${shopHref(tenant)}/product`);
+          return { message: 'Фото варианта сохранено.' };
+        }
         upload.set('external_id', field(data, 'external_id', 128));
         upload.set('photo', photo);
         await core(`${path}/catalog/photo`, { method: 'POST', token, body: upload });
@@ -146,6 +456,7 @@ export async function changeShop(tenant: string, change: Change, _: FormResult, 
         await core(`${path}/orders/${encodeURIComponent(id)}/fulfillment`, {
           method: 'PATCH', token, body: { status },
         });
+        revalidatePath(`${shopHref(tenant)}/order`);
         break;
       }
       case 'sale': {
@@ -191,6 +502,19 @@ export async function changeShop(tenant: string, change: Change, _: FormResult, 
     revalidatePath(shopHref(tenant));
     return { message: 'Изменения сохранены.' };
   } catch (error) {
+    if ((change === 'product-specifications' || change === 'variant-specifications') && error instanceof CoreError) {
+      if (error.status === 409) {
+        return { message: 'Характеристики изменились после открытия карточки. Обновите список.', specificationsConflict: true };
+      }
+      if (error.status === 422) return { message: 'Проверьте значение. Название должно быть уникальным. Цвет и размер SKU редактируются отдельно.' };
+    }
+    if ((change === 'variant-gallery-save' || change === 'product-gallery-save') && error instanceof CoreError && error.status === 409) {
+      return { message: 'Галерея изменилась в другом окне. Обновите список перед сохранением.', galleryConflict: true };
+    }
+    if ((change === 'variant-gallery-upload' || change === 'product-gallery-upload') && data.has('video') && error instanceof CoreError) {
+      if (error.status === 413) return { message: 'Загрузите видео размером до 10 МБ.' };
+      if (error.status === 422) return { message: 'Загрузите MP4 с H.264, до 2 минут и до 1920 пикселей по каждой стороне.' };
+    }
     return { message: failure(error) };
   }
 }

@@ -1,10 +1,23 @@
 import Link from 'next/link';
 import { ActionForm } from '../../action-form';
-import { changeShop, logout } from '../../actions';
-import { checkAccess, core, failure, offset, sellerToken, shopApi, shopHref } from '../../core';
+import { AiUsagePanel, type AiUsage } from '../../ai-usage-panel';
+import { SellerAgentPanel } from '../../seller-agent-panel';
+import { canManageSyncRetries } from '../../agent-panel-data';
+import { SyncReport, type SyncData } from '../../sync-report';
+import { SyncDetailSearch } from '../../sync-detail-search';
+import { parseSyncFilters, selectSyncDetail, syncDetailOperations, syncFilterNames, type SyncDetail, type SyncSearchParams } from '../../sync-detail-data';
+import { changeShop, logout, requestProInvoice } from '../../actions';
+import {
+  catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannel, orderChannels, ordersQuery,
+  orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
+} from '../../core';
 
-type Product = { id: string; external_id: string; title: string };
-type Order = { id: string; status: string; total: string | number; channel: string; created_at: string; shipping: unknown };
+type Product = {
+  id: string; external_id: string; title: string; category_title: string | null;
+  primary_category_path: string | null; min_price: string | null;
+};
+type CatalogCategory = { value: string; title: string; path: string | null };
+type Order = { id: string; status: string; total: string | number | null; channel: string | null; created_at: string };
 type Staff = { user_id: number; email: string; revoked_at: string | null };
 type HostingPeriodStatus = 'unpaid' | 'scheduled' | 'active' | 'expired';
 type HostingInvoice = {
@@ -14,6 +27,9 @@ type HostingInvoice = {
 type Hosting = {
   plan: string; orders_count: number; agent_orders_count: number; orders_limit: number | null;
   sku_count: number; sku_limit: number | null; period_end: string | null; invoices?: HostingInvoice[];
+  pro_quote?: Pick<HostingInvoice, 'amount_kopecks' | 'period_start' | 'period_end'> | null;
+  ai_usage?: AiUsage;
+  assistant_budget?: { limit: string; used: string; reserved: string; remaining: string };
 };
 type PublishedSaleTerms = {
   version: string | null;
@@ -26,10 +42,6 @@ type PublishedSaleTerms = {
 };
 
 const pageSize = 50;
-const nextStatus: Record<string, string> = { paid: 'packed', packed: 'shipped', shipped: 'delivered' };
-const statusLabel: Record<string, string> = {
-  paid: 'Оплачен', packed: 'Упакован', shipped: 'Отправлен', delivered: 'Доставлен',
-};
 const planLabels: Record<string, string> = { free: 'Free', pro: 'Pro', enterprise: 'Enterprise' };
 const periodLabels: Record<HostingPeriodStatus, string> = {
   unpaid: 'Ожидает оплаты', scheduled: 'Оплачен, начнётся позже', active: 'Действует', expired: 'Завершён',
@@ -45,15 +57,26 @@ function invoiceAmount(kopecks: string) {
 
 export default async function ShopPage({ params, searchParams }: {
   params: Promise<{ tenant: string }>;
-  searchParams: Promise<{ catalog?: string; orders?: string }>;
+  searchParams: Promise<ShopPageQuery & SyncSearchParams>;
 }) {
   const { tenant } = await params;
   const query = await searchParams;
+  const shopFilters = shopPageFilters(query);
+  const { channel, q: search, category, min_price: minPrice, max_price: maxPrice } = shopFilters;
+  const catalogPage = new URLSearchParams({ limit: String(pageSize + 1), offset: shopFilters.catalog });
+  for (const name of catalogFilterNames) {
+    if (shopFilters[name]) catalogPage.set(name, shopFilters[name]);
+  }
+  const filtered = catalogFilterNames.some(name => Boolean(shopFilters[name]));
+  const orderPage = ordersQuery(pageSize, offset(query.orders), channel);
+  const syncSearchRequested = syncFilterNames.some(name => query[name] !== undefined);
+  const syncFilters = syncSearchRequested ? parseSyncFilters(query) : undefined;
 
   async function loadShop() {
     const token = await sellerToken();
     const shop = await checkAccess(tenant, token);
     const allowed = (operation: string) => shop.operations.includes(operation);
+    const canReadSyncDetails = syncDetailOperations.every(allowed);
     async function read<T>(operation: string, path: string) {
       if (!allowed(operation)) return undefined;
       try {
@@ -62,32 +85,49 @@ export default async function ShopPage({ params, searchParams }: {
         return { error: failure(error) };
       }
     }
-    const [products, orders, staff, domains, hosting, sale] = await Promise.all([
-      read<Product[]>('catalog.read', `/catalog?limit=${pageSize}&offset=${offset(query.catalog)}`),
-      read<Order[]>('orders.read', `/orders?limit=${pageSize}&offset=${offset(query.orders)}`),
+    async function readSyncDetail(): Promise<{ data?: SyncDetail; error?: string } | undefined> {
+      if (!syncSearchRequested) return undefined;
+      if (!canReadSyncDetails) return { error: failure(new CoreError(403)) };
+      if (!syncFilters) return { error: failure(new CoreError(400)) };
+      const filters = new URLSearchParams(Object.entries(syncFilters).map(([name, value]) => [name, String(value)]));
+      try {
+        const detail = await core<SyncDetail>(`${shopApi(tenant)}/synchronizations/detail?${filters}`, { token });
+        if (detail.block !== 'sync' || detail.detail !== true) throw new CoreError(502);
+        return { data: selectSyncDetail(detail) };
+      } catch (error) {
+        return { error: failure(error) };
+      }
+    }
+    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail] = await Promise.all([
+      read<Product[]>('catalog.read', `/catalog?${catalogPage}`),
+      read<CatalogCategory[]>('catalog.read', '/catalog/categories'),
+      read<Order[]>('orders.read', `/orders?${orderPage}`),
+      read<SyncData>('integrations.manage', '/synchronizations'),
       read<Staff[]>('staff.manage', '/staff'),
       read<string[]>('domains.manage', '/domains'),
       read<Hosting>('billing.manage', '/hosting'),
       read<PublishedSaleTerms>('sale.manage', '/sale-terms'),
+      readSyncDetail(),
     ]);
-    return { shop, allowed, products, orders, staff, domains, hosting, sale };
+    return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail };
   }
 
   const result = await loadShop().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
-  const { shop, allowed, products, orders, staff, domains, hosting, sale } = result;
+  const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail } = result;
   const settings = sale?.data?.settings;
+  const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
 
-  function pagination(section: 'catalog' | 'orders', count: number) {
+  function pagination(section: 'catalog' | 'orders', hasNext: boolean) {
     const current = offset(query[section]);
     function href(target: number) {
-      const params = new URLSearchParams({ catalog: String(offset(query.catalog)), orders: String(offset(query.orders)) });
+      const params = new URLSearchParams(shopFilters);
       params.set(section, String(target));
       return `${shopHref(tenant)}?${params}#${section}`;
     }
     return <nav aria-label={section === 'catalog' ? 'Страницы каталога' : 'Страницы заказов'}>
       {current > 0 && <Link href={href(Math.max(0, current - pageSize))}>Предыдущая</Link>}
-      {count === pageSize && <Link href={href(current + pageSize)}>Следующая</Link>}
+      {hasNext && <Link href={href(current + pageSize)}>Следующая</Link>}
     </nav>;
   }
 
@@ -98,6 +138,15 @@ export default async function ShopPage({ params, searchParams }: {
       <nav><Link href="/">Мои магазины</Link><form action={logout}><button>Выйти</button></form></nav>
       <h1>{shop.name}</h1>
       <p>{shop.role === 'owner' ? 'Владелец' : 'Сотрудник'} · {shop.tenant_id}</p>
+      {allowed('appearance.read') && <p><Link href={`${shopHref(tenant)}/appearance`}>Оформление витрины</Link></p>}
+      <SellerAgentPanel tenant={tenant} manageRetries={shop.tenant_id === tenant && canManageSyncRetries(shop)} />
+      {(orders || sync || canReadPaymentDiscrepancies) && <nav aria-label="Работа с заказами">
+        {orders && <Link href="#orders">Заказы</Link>}
+        {sync && <Link href="#marketplace-imports">Синхронизации</Link>}
+        {canReadPaymentDiscrepancies && <Link href={`${shopHref(tenant)}/payment-discrepancies`} prefetch={false}>
+          Журнал расхождений платежей и возвратов
+        </Link>}
+      </nav>}
 
       {sale && <section id="sale">
         <h2>Доставка и условия продажи</h2>
@@ -134,24 +183,60 @@ export default async function ShopPage({ params, searchParams }: {
       </section>}
 
       {products && <section id="catalog">
-        <h2>Каталог</h2>
+        <h2 id="shop-catalog-title">Каталог</h2>
+        <form key={catalogPage.toString()} action={`${shopHref(tenant)}#catalog`} method="get" className="order-filter">
+          <input type="hidden" name="orders" value={offset(query.orders)} />
+          <input type="hidden" name="channel" value={channel} />
+          <label>Название, внешний ID или SKU <input type="search" name="q" maxLength={128} defaultValue={search} /></label>
+          <label>Категория <select name="category" aria-label="Категория" defaultValue={category}>
+            <option value="">Все категории</option>
+            <option value="none">Без категории</option>
+            {category && category !== 'none' && !categories?.data?.some(option => option.value === category) &&
+              <option value={category}>Выбранная категория</option>}
+            {categories?.data?.map(option => <option key={option.value} value={option.value}>
+              {option.path ? `${option.title} · ${option.path}` : option.title}
+            </option>)}
+          </select></label>
+          <label>Цена от, ₽ <input name="min_price" inputMode="decimal" maxLength={13} pattern={'[0-9]{1,10}([.,][0-9]{1,2})?'}
+            defaultValue={minPrice} /></label>
+          <label>Цена до, ₽ <input name="max_price" inputMode="decimal" maxLength={13} pattern={'[0-9]{1,10}([.,][0-9]{1,2})?'}
+            defaultValue={maxPrice} /></label>
+          <button>Найти товары</button>
+          {filtered && <Link href={`${shopHref(tenant)}?${new URLSearchParams({ orders: shopFilters.orders, channel })}#catalog`}>Сбросить</Link>}
+        </form>
+        {categories?.error && <p role="alert">Категории временно недоступны.</p>}
         {products.error && <p role="alert">{products.error}</p>}
-        {products.data?.length === 0 && <p>На этой странице нет товаров.</p>}
-        {products.data?.map(product => <details key={product.id}>
-          <summary>{product.title} · {product.external_id}</summary>
-          {allowed('catalog.write') && <>
-            <ActionForm action={editProduct} submit="Сохранить название">
-              <input type="hidden" name="external_id" value={product.external_id} />
-              <label>Название <input name="title" defaultValue={product.title} required maxLength={255} /></label>
-            </ActionForm>
-            <ActionForm action={uploadPhoto} submit="Сохранить обложку">
-              <input type="hidden" name="external_id" value={product.external_id} />
-              <label>Фото обложки <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
-              <small>JPEG, PNG или WebP, до 900 КБ</small>
-            </ActionForm>
-          </>}
-        </details>)}
-        {pagination('catalog', products.data?.length ?? 0)}
+        {products.data?.length === 0 && <p>{filtered ? 'Товары не найдены.' : 'На этой странице нет товаров.'}</p>}
+        {products.data && products.data.length > 0 && <div className="table-scroll" role="region" aria-labelledby="shop-catalog-title" tabIndex={0}>
+          <table aria-labelledby="shop-catalog-title">
+            <thead><tr><th scope="col">Товар</th><th scope="col">Внешний ID</th><th scope="col">Категория</th>
+              <th scope="col">Мин. цена, ₽</th><th scope="col">Действия</th></tr></thead>
+            <tbody>{products.data.slice(0, pageSize).map(product => <tr key={product.id}>
+              <th scope="row">{product.title}</th>
+              <td><code>{product.external_id}</code></td>
+              <td>{product.category_title ?? '—'}</td>
+              <td>{product.min_price == null ? '—' : rubles.format(Number(product.min_price))}</td>
+              <td>
+                <Link href={`${shopHref(tenant)}/product?${new URLSearchParams({ ...shopFilters, external_id: product.external_id })}`}>
+                  Открыть товар
+                </Link>
+                {allowed('catalog.write') && <details>
+                  <summary>Быстрые правки</summary>
+                  <ActionForm action={editProduct} submit="Сохранить название">
+                    <input type="hidden" name="external_id" value={product.external_id} />
+                    <label>Название <input name="title" defaultValue={product.title} required maxLength={255} /></label>
+                  </ActionForm>
+                  <ActionForm action={uploadPhoto} submit="Сохранить обложку">
+                    <input type="hidden" name="external_id" value={product.external_id} />
+                    <label>Фото обложки <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+                    <small>JPEG, PNG или WebP, до 900 КБ</small>
+                  </ActionForm>
+                </details>}
+              </td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+        {pagination('catalog', (products.data?.length ?? 0) > pageSize)}
         {allowed('catalog.write') && <details>
           <summary>Добавить товар или обновить по внешнему ID</summary>
           <ActionForm action={editProduct} submit="Сохранить товар">
@@ -170,24 +255,46 @@ export default async function ShopPage({ params, searchParams }: {
 
       {orders && <section id="orders">
         <h2>Заказы</h2>
+        <form action={`${shopHref(tenant)}#orders`} method="get" className="order-filter">
+          <input type="hidden" name="catalog" value={offset(query.catalog)} />
+          {catalogFilterNames.map(name => <input key={name} type="hidden" name={name} value={shopFilters[name]} />)}
+          <label>Канал заказов <select name="channel" defaultValue={channel}>
+            <option value="">Все каналы</option>
+            {Object.entries(orderChannels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select></label>
+          <button>Показать</button>
+        </form>
         {orders.error && <p role="alert">{orders.error}</p>}
-        {orders.data?.length === 0 && <p>На этой странице нет заказов.</p>}
-        {orders.data?.map(order => <details key={order.id}>
-          <summary>{order.id} · {statusLabel[order.status] ?? order.status} · {order.total}</summary>
-          <p>Канал {order.channel} · {order.created_at}</p>
-          {order.shipping != null && <details><summary>Данные доставки</summary><pre>{JSON.stringify(order.shipping, null, 2)}</pre></details>}
-          {allowed('orders.write') && nextStatus[order.status] && <ActionForm
-            action={changeShop.bind(null, tenant, 'fulfillment')}
-            submit={`Отметить «${statusLabel[nextStatus[order.status]]}»`}
-          >
-            <input type="hidden" name="order" value={order.id} />
-            <input type="hidden" name="status" value={nextStatus[order.status]} />
-          </ActionForm>}
-        </details>)}
-        {pagination('orders', orders.data?.length ?? 0)}
-        {allowed('data.export') && <a href={`${shopHref(tenant)}/export?offset=${offset(query.orders)}`}>
-          Скачать заказы этой страницы в JSON
+        {orders.data?.length === 0 && <p>{channel ? 'Заказов в этом канале пока нет.' : 'На этой странице нет заказов.'}</p>}
+        {orders.data?.map(order => {
+          const next = nextFulfillment(order.status, order.channel);
+          return <details key={order.id}>
+            <summary>{order.id} · {orderStatusLabel(order.status)} · {order.total == null ? '—' : rubles.format(Number(order.total))}</summary>
+            <p>{order.channel ? (orderChannels[orderChannel(order.channel)] ?? order.channel) : 'Канал неизвестен'} · <time dateTime={order.created_at}>{hostingDate.format(new Date(order.created_at))} UTC</time></p>
+            <p><Link href={`${shopHref(tenant)}/order?${new URLSearchParams({ ...shopFilters, id: order.id })}`}>Открыть заказ</Link></p>
+            {allowed('orders.write') && next && <ActionForm
+              action={changeShop.bind(null, tenant, 'fulfillment')}
+              submit={`Отметить «${orderStatusLabel(next)}»`}
+            >
+              <input type="hidden" name="order" value={order.id} />
+              <input type="hidden" name="status" value={next} />
+            </ActionForm>}
+          </details>;
+        })}
+        {pagination('orders', orders.data?.length === pageSize)}
+        {allowed('data.export') && <a href={`${shopHref(tenant)}/export?${orderPage}&include_items=true`}>
+          Скачать заказы этой страницы с составом в JSON
         </a>}
+      </section>}
+
+      {(sync || syncSearchRequested) && <section id="marketplace-imports" aria-labelledby="marketplace-imports-title">
+        <h2 id="marketplace-imports-title">Синхронизации</h2>
+        {canReadSyncDetails ? <SyncDetailSearch key={JSON.stringify([tenant, ...syncFilterNames.map(name => query[name])])}
+          href={shopHref(tenant)} shopFilters={shopFilters} filters={syncFilters}
+          report={syncDetail?.data} error={syncDetail?.error} /> :
+          syncDetail?.error && <p role="alert">{syncDetail.error}</p>}
+        {sync?.error && <p role="alert">{sync.error}</p>}
+        {sync?.data && <SyncReport report={sync.data} />}
       </section>}
 
       {staff && <section>
@@ -208,7 +315,7 @@ export default async function ShopPage({ params, searchParams }: {
       {domains && <section>
         <h2>Проверенные домены</h2>
         {domains.error && <p role="alert">{domains.error}</p>}
-        {domains.data && (domains.data.length ? <ul>{domains.data.map(domain => <li key={domain}>{domain}</li>)}</ul> : <p>Проверенных доменов пока нет.</p>)}
+        {domains.data && (domains.data.length ? <ul>{domains.data.map(domain => <li key={domain}><a href={`https://${domain}`}>{domain}</a></li>)}</ul> : <p>Проверенных доменов пока нет.</p>)}
         <p>Проверку владения и привязку домена выполняет оператор.</p>
       </section>}
 
@@ -235,6 +342,24 @@ export default async function ShopPage({ params, searchParams }: {
               ? <time dateTime={hosting.data.period_end}>{hostingDate.format(new Date(hosting.data.period_end))} UTC</time>
               : '—'}</dd>
           </dl>
+          {hosting.data.ai_usage && <AiUsagePanel usage={hosting.data.ai_usage} />}
+          {hosting.data.assistant_budget && <section aria-labelledby="assistant-tokens">
+            <h3 id="assistant-tokens">Токены встроенного помощника</h3>
+            <dl>
+              <dt>Месячный лимит UTC</dt><dd>{BigInt(hosting.data.assistant_budget.limit).toLocaleString('ru-RU')}</dd>
+              <dt>Израсходовано</dt><dd>{BigInt(hosting.data.assistant_budget.used).toLocaleString('ru-RU')}</dd>
+              <dt>Зарезервировано</dt><dd>{BigInt(hosting.data.assistant_budget.reserved).toLocaleString('ru-RU')}</dd>
+              <dt>Осталось</dt><dd>{BigInt(hosting.data.assistant_budget.remaining).toLocaleString('ru-RU')}</dd>
+            </dl>
+          </section>}
+          {hosting.data.pro_quote && <ActionForm action={requestProInvoice.bind(null, tenant)} submit="Выставить счёт за SaaS Pro">
+            <p>{invoiceAmount(hosting.data.pro_quote.amount_kopecks)} за период с{' '}
+              {hostingDate.format(new Date(hosting.data.pro_quote.period_start))} по{' '}
+              {hostingDate.format(new Date(hosting.data.pro_quote.period_end))} UTC.</p>
+            <input type="hidden" name="amount_kopecks" value={hosting.data.pro_quote.amount_kopecks} />
+            <input type="hidden" name="period_start" value={hosting.data.pro_quote.period_start} />
+            <input type="hidden" name="period_end" value={hosting.data.pro_quote.period_end} />
+          </ActionForm>}
           {hosting.data.invoices && <>
             <h3 id="hosting-invoices">Счета за SaaS</h3>
             {hosting.data.invoices.length === 0 ? <p>Счетов пока нет.</p> : (

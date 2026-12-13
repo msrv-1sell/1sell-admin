@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { createElement, useState } from 'react';
+import * as jsxRuntime from 'react/jsx-runtime';
+import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 async function load(path, imports) {
   const source = await readFile(new URL(path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   });
   const exports = {};
   new Function('require', 'exports', outputText)(name => {
@@ -21,6 +24,11 @@ const form = fields => {
   for (const [name, value] of Object.entries(fields)) data.set(name, value);
   return data;
 };
+
+const orderChannels = await load('../src/app/order-channels.ts', {});
+const orderStatus = await load('../src/app/order-status.ts', {});
+const syncDetailData = await load('../src/app/sync-detail-data.ts', { './order-channels': orderChannels });
+const agentPanelData = await load('../src/app/agent-panel-data.ts', {});
 
 test('seller BFF enforces the shop boundary and minimizes PSP and export requests', async t => {
   const calls = [];
@@ -43,9 +51,17 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     get: () => cookie && { value: cookie.value },
     set: (name, value, options) => { cookie = { name, value, options }; },
   }) };
-  const core = await load('../src/app/core.ts', { 'next/headers': headers });
+  const core = await load('../src/app/core.ts', {
+    'next/headers': headers,
+    './order-channels': orderChannels,
+    './order-status': orderStatus,
+  });
   const actions = await load('../src/app/actions.ts', {
     './core': core,
+    './catalog-media': await load('../src/app/catalog-media.ts', {}),
+    './agent-panel-data': agentPanelData,
+    './appearance-data': await load('../src/app/appearance-data.ts', {}),
+    './sync-detail-data': syncDetailData,
     'next/headers': headers,
     'next/cache': { revalidatePath() {} },
     'next/navigation': { redirect(path) { throw new Error(`redirect ${path}`); } },
@@ -71,13 +87,44 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     if (path === `${prefix}/a/access`) return Response.json(shop);
     if (path === `${prefix}/a/access?operation=catalog.write`) return Response.json(shop);
     if (path === `${prefix}/a/catalog`) return Response.json({});
+    if (path === `${prefix}/a/catalog/variant?external_id=item&offer_id=offer-id`
+      || path === `${prefix}/a/catalog/variant?external_id=item`) return Response.json({});
+    if (path === `${prefix}/a/catalog/variant/attributes?external_id=item&offer_id=offer-id`
+      || path === `${prefix}/a/catalog/variant/photo?external_id=item&offer_id=offer-id`) return Response.json({});
+    if (path === `${prefix}/a/catalog/specifications?external_id=item`
+      || path === `${prefix}/a/catalog/variant/specifications?external_id=item&offer_id=offer-id`) {
+      return Response.json({ version: 'b'.repeat(64), values: { material: ['Лён 70%', 'Хлопок 30%'] } });
+    }
+    if (path === `${prefix}/a/catalog/variant/gallery/photos?external_id=item&offer_id=offer-id`
+      || path === `${prefix}/a/catalog/variant/gallery?external_id=item&offer_id=offer-id`
+      || path === `${prefix}/a/catalog/variant/gallery/videos?external_id=item&offer_id=offer-id`
+      || path === `${prefix}/a/catalog/gallery/videos?external_id=item`
+      || path === `${prefix}/a/catalog/gallery/photos?external_id=item` || path === `${prefix}/a/catalog/gallery?external_id=item`) {
+      return Response.json({ version: 'b'.repeat(64), photos: [], items: [] });
+    }
     if (path === `${prefix}/a/catalog/photo`) return Response.json({ url: '/media/photo.webp' });
-    if (path === `${prefix}/a/access?operation=integrations.manage`) return Response.json(shop);
+    if (path === `${prefix}/a/access?operation=integrations.manage`) return Response.json({ ...shop, operations: ['integrations.manage'] });
+    if (path === `${prefix}/a/assistant`) return Response.json({ enabled: ['sync', 'sync_retry'] });
+    if (path === `${prefix}/a/assistant/mcp-grants`) return Response.json({ token: 'synthetic-grant' });
     if (path === `${prefix}/a/access?operation=sale.manage`) return Response.json(shop);
+    if (path === `${prefix}/a/access?operation=orders.write`) return Response.json(shop);
+    if (path === `${prefix}/a/orders/a-order/fulfillment`) return new Response(null, { status: 204 });
+    if (path === `${prefix}/a/assistant/report/sync` || path === `${prefix}/a/assistant/ask`) {
+      const request = JSON.parse(calls.at(-1)[2]);
+      if (request.query === '') return Response.json({ block: 'sync', records: [], one_c_configured: false });
+      return Response.json({ block: 'sync', detail: true, records: [{ order_id: 'a-order', channel: 'ozon', sku: 'SKU-1',
+        status: 'packed', observed_status: 'processing', observed_at: '2026-12-13T04:00:00Z', outcome: 'stale', raw: 'discarded' }], has_more: false });
+    }
     if (path === `${prefix}/a/sale-terms`) return Response.json({ version: 'v2' });
     if (path === `${prefix}/a/payment-profile/check`) return Response.json({ provider: 'dev' });
     if (path === `${prefix}/a/access?operation=data.export`) return Response.json(shop);
     if (path === `${prefix}/a/orders/export?limit=50&offset=0`) return Response.json({ orders: [{ id: 'a-order' }], next_offset: null });
+    if (path === `${prefix}/a/orders/export?limit=50&offset=50&channel=ozon`) {
+      return Response.json({ orders: [{ id: 'ozon-order' }], next_offset: null });
+    }
+    if (path === `${prefix}/a/orders/export?limit=50&offset=50&channel=ozon&include_items=true`) {
+      return Response.json({ orders: [{ id: 'ozon-order', items: [{ sku: 'KIT-42', qty: '1.250' }] }], next_offset: null });
+    }
     if (path.startsWith(`${prefix}/b/`)) return new Response(null, { status: 403 });
     if (path === prefix) return Response.json([shop]);
     return Response.json({ access_token: 'synthetic', expires_in: 90 });
@@ -103,6 +150,32 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
   assert.equal((await actions.changeShop('a', 'product', {}, variant)).message, 'Проверьте введённые данные.');
   assert.equal(calls.at(-1)[1], `${prefix}/a/access?operation=catalog.write`);
 
+  const variantEdit = form({ external_id: 'item', offer_id: 'offer-id', sku: 'discarded', price: '15,10', stock: '0' });
+  assert.equal((await actions.changeShop('b', 'variant', {}, variantEdit)).message, 'Доступ запрещён.');
+  assert.equal(calls.at(-1)[1], `${prefix}/b/access?operation=catalog.write`);
+  assert.equal((await actions.changeShop('a', 'variant', {}, variantEdit)).message, 'Изменения сохранены.');
+  assert.deepEqual(calls.at(-1).slice(0, 3), [
+    'PATCH', `${prefix}/a/catalog/variant?external_id=item&offer_id=offer-id`, JSON.stringify({ price: '15.10', stock: 0 }),
+  ]);
+  variantEdit.delete('offer_id');
+  assert.equal((await actions.changeShop('a', 'variant', {}, variantEdit)).message, 'Изменения сохранены.');
+  assert.deepEqual(calls.at(-1).slice(0, 3), [
+    'PUT', `${prefix}/a/catalog/variant?external_id=item`, JSON.stringify({ sku: 'discarded', price: '15.10', stock: 0 }),
+  ]);
+
+  const attributes = form({ external_id: 'item', offer_id: 'offer-id', color: ' Бордовый ', size: '', price: '9999' });
+  assert.equal((await actions.changeShop('b', 'variant-attributes', {}, attributes)).message, 'Доступ запрещён.');
+  assert.equal(calls.at(-1)[1], `${prefix}/b/access?operation=catalog.write`);
+  assert.equal((await actions.changeShop('a', 'variant-attributes', {}, attributes)).message, 'Характеристики сохранены.');
+  assert.deepEqual(calls.at(-1).slice(0, 3), [
+    'PATCH', `${prefix}/a/catalog/variant/attributes?external_id=item&offer_id=offer-id`,
+    JSON.stringify({ color: 'Бордовый', size: null }),
+  ]);
+  attributes.set('saved_color', 'Бордовый');
+  attributes.set('saved_size', 'XL');
+  assert.equal((await actions.changeShop('a', 'variant-attributes', {}, attributes)).message, 'Характеристики сохранены.');
+  assert.deepEqual(JSON.parse(calls.at(-1)[2]), { size: null });
+
   const photo = new File(['synthetic'], 'photo.png', { type: 'image/png' });
   const upload = form({ external_id: 'item', photo, unrelated: 'discarded' });
   assert.equal((await actions.changeShop('b', 'photo', {}, upload)).message, 'Доступ запрещён.');
@@ -112,6 +185,59 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
   assert.deepEqual([method, path, authorization], ['POST', `${prefix}/a/catalog/photo`, 'Bearer synthetic']);
   assert.deepEqual([...body.keys()], ['external_id', 'photo']);
   assert.equal(body.get('photo').name, 'photo.png');
+
+  upload.set('offer_id', 'offer-id');
+  assert.equal((await actions.changeShop('a', 'variant-photo', {}, upload)).message, 'Фото варианта сохранено.');
+  const variantPhoto = calls.at(-1);
+  assert.deepEqual(variantPhoto.slice(0, 2), ['POST', `${prefix}/a/catalog/variant/photo?external_id=item&offer_id=offer-id`]);
+  assert.deepEqual([...variantPhoto[2].keys()], ['photo']);
+
+  assert.ok((await actions.changeShop('a', 'variant-gallery-upload', {}, upload)).gallery);
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', `${prefix}/a/catalog/variant/gallery/photos?external_id=item&offer_id=offer-id`]);
+  const reorder = form({ external_id: 'item', offer_id: 'offer-id', version: 'b'.repeat(64) });
+  reorder.append('media_id', 'a'.repeat(64));
+  reorder.append('media_id', 'c'.repeat(64));
+  assert.ok((await actions.changeShop('a', 'variant-gallery-save', {}, reorder)).gallery);
+  assert.deepEqual(calls.at(-1).slice(0, 3), [
+    'PATCH', `${prefix}/a/catalog/variant/gallery?external_id=item&offer_id=offer-id`,
+    JSON.stringify({ expected_version: 'b'.repeat(64), media_ids: ['a'.repeat(64), 'c'.repeat(64)] }),
+  ]);
+  assert.ok((await actions.changeShop('a', 'product-gallery-upload', {}, upload)).gallery);
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', `${prefix}/a/catalog/gallery/photos?external_id=item`]);
+  assert.ok((await actions.changeShop('a', 'product-gallery-save', {}, reorder)).gallery);
+  assert.deepEqual(calls.at(-1).slice(0, 3), [
+    'PATCH', `${prefix}/a/catalog/gallery?external_id=item`,
+    JSON.stringify({ expected_version: 'b'.repeat(64), media_ids: ['a'.repeat(64), 'c'.repeat(64)] }),
+  ]);
+  const clip = form({ external_id: 'item', offer_id: 'offer-id' });
+  clip.set('video', new File(['synthetic'], 'clip.mp4', { type: 'video/mp4' }));
+  for (const [action, endpoint] of [
+    ['product-gallery-upload', `${prefix}/a/catalog/gallery/videos?external_id=item`],
+    ['variant-gallery-upload', `${prefix}/a/catalog/variant/gallery/videos?external_id=item&offer_id=offer-id`],
+  ]) {
+    assert.ok((await actions.changeShop('a', action, {}, clip)).gallery);
+    const [method, path, body] = calls.at(-1);
+    assert.deepEqual([method, path, ...body.keys()], ['POST', endpoint, 'video']);
+  }
+  const specification = form({ external_id: 'item', offer_id: 'offer-id', version: 'b'.repeat(64),
+    operation: 'edit', name: 'material', value: JSON.stringify(['Лён 70%', 'Хлопок 30%']) });
+  for (const [action, endpoint] of [
+    ['product-specifications', `${prefix}/a/catalog/specifications?external_id=item`],
+    ['variant-specifications', `${prefix}/a/catalog/variant/specifications?external_id=item&offer_id=offer-id`],
+  ]) {
+    assert.ok((await actions.changeShop('a', action, {}, specification)).specifications);
+    const [method, path, body] = calls.at(-1);
+    assert.deepEqual([method, path], ['PATCH', endpoint]);
+    assert.deepEqual(JSON.parse(body), { expected_version: 'b'.repeat(64), operation: 'edit',
+      name: 'material', value: ['Лён 70%', 'Хлопок 30%'] });
+    const restore = form({ external_id: 'item', offer_id: 'offer-id', version: 'b'.repeat(64),
+      operation: 'restore', name: 'material' });
+    assert.equal((await actions.changeShop('a', action, {}, restore)).message, 'Возвращено значение из импорта.');
+    const [restoreMethod, restorePath, restoreBody] = calls.at(-1);
+    assert.deepEqual([restoreMethod, restorePath], ['PATCH', endpoint]);
+    assert.deepEqual(JSON.parse(restoreBody), { expected_version: 'b'.repeat(64), operation: 'restore',
+      name: 'material', value: null });
+  }
 
   const terms = form({
     version: 'v1', seller_name: 'Тестовый продавец', inn: '7700000000', registration_number: '1000000000000',
@@ -138,13 +264,395 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
   assert.deepEqual(await actions.changeShop('a', 'psp', {}, profile), { message: 'dev' });
   assert.deepEqual(calls.at(-1), ['POST', `${prefix}/a/payment-profile/check`, undefined, 'Bearer synthetic']);
 
+  const fulfillment = form({ order: 'a-order', status: 'packed' });
+  assert.equal((await actions.changeShop('b', 'fulfillment', {}, fulfillment)).message, 'Доступ запрещён.');
+  assert.equal(calls.at(-1)[1], `${prefix}/b/access?operation=orders.write`);
+  assert.equal((await actions.changeShop('a', 'fulfillment', {}, fulfillment)).message, 'Изменения сохранены.');
+  assert.deepEqual(calls.slice(-2), [
+    ['GET', `${prefix}/a/access?operation=orders.write`, undefined, 'Bearer synthetic'],
+    ['PATCH', `${prefix}/a/orders/a-order/fulfillment`, JSON.stringify({ status: 'packed' }), 'Bearer synthetic'],
+  ]);
+
+  const detail = await actions.requestAgentReport('a', {}, form({ block: 'sync_details', sku: ' SKU-1 ',
+    sync_channel: 'ozon-sandbox', sync_limit: '20' }));
+  assert.deepEqual(calls.at(-1), ['POST', `${prefix}/a/assistant/report/sync`,
+    JSON.stringify({ sku: ' SKU-1 ', channel: 'ozon-sandbox', limit: 20 }), 'Bearer synthetic']);
+  assert.deepEqual(detail.agentReport, { block: 'sync', detail: true, records: [{ order_id: 'a-order', channel: 'ozon',
+    sku: 'SKU-1', status: 'packed', observed_status: 'processing', observed_at: '2026-12-13T04:00:00Z', outcome: 'stale' }], has_more: false });
+  assert.deepEqual(await actions.requestAgentReport('a', {}, form({ block: 'question', query: 'Сверка sku=" SKU-1 "' })), detail);
+  assert.deepEqual(calls.at(-1), ['POST', `${prefix}/a/assistant/ask`, JSON.stringify({ text: 'Сверка sku=" SKU-1 "' }), 'Bearer synthetic']);
+  assert.deepEqual((await actions.requestAgentReport('a', {}, form({ block: 'sync' }))).agentReport,
+    { block: 'sync', records: [], one_c_configured: false });
+  assert.deepEqual(calls.at(-1), ['POST', `${prefix}/a/assistant/report/sync`, JSON.stringify({ query: '' }), 'Bearer synthetic']);
+  const retryOnly = form({ blocks: 'sync_retry' });
+  const beforeRetryConfiguration = calls.length;
+  for (const operation of ['settings', 'issue']) {
+    assert.match((await actions.changeAgentAccess('a', operation, {}, retryOnly)).message, /выберите также/);
+  }
+  assert.equal((await actions.requestAgentReport('a', {}, form({ block: 'sync_retry' }))).message, 'Проверьте введённые данные.');
+  assert.equal(calls.length, beforeRetryConfiguration);
+  retryOnly.append('blocks', 'sync');
+  assert.equal((await actions.changeAgentAccess('a', 'settings', {}, retryOnly)).message, 'Настройки доступа сохранены для кабинета и MCP.');
+  assert.deepEqual(calls.at(-1), ['PUT', `${prefix}/a/assistant`, JSON.stringify({ blocks: ['sync_retry', 'sync'] }), 'Bearer synthetic']);
+  assert.equal((await actions.changeAgentAccess('a', 'issue', {}, retryOnly)).secret, 'synthetic-grant');
+  assert.deepEqual(calls.at(-1), ['POST', `${prefix}/a/assistant/mcp-grants`, JSON.stringify({ blocks: ['sync_retry', 'sync'] }), 'Bearer synthetic']);
+  assert.deepEqual(await actions.requestAgentReport('b', detail, form({ block: 'sync_details', order_id: 'a-order' })),
+    { message: 'Доступ запрещён.' });
+  const beforeInvalid = calls.length;
+  const repeated = form({ block: 'sync_details', order_id: 'a-order' });
+  repeated.append('order_id', 'b-order');
+  for (const invalid of [repeated, form({ block: 'sync_details', order_id: 'a-order', sku: 'SKU-1' })]) {
+    assert.deepEqual(await actions.requestAgentReport('a', detail, invalid), { message: 'Проверьте введённые данные.' });
+  }
+  assert.equal(calls.length, beforeInvalid);
+
   const request = new Request('https://cabinet.example/shops/a/export');
   const exported = await download.GET(request, { params: Promise.resolve({ tenant: 'a' }) });
   assert.match(exported.headers.get('Content-Disposition'), /^attachment/);
   assert.equal(exported.headers.get('Cache-Control'), 'private, no-store');
   assert.deepEqual(await exported.json(), { orders: [{ id: 'a-order' }], next_offset: null });
+  const filtered = await download.GET(new Request('https://cabinet.example/shops/a/export?offset=50&channel=ozon'),
+    { params: Promise.resolve({ tenant: 'a' }) });
+  assert.deepEqual(await filtered.json(), { orders: [{ id: 'ozon-order' }], next_offset: null });
+  const withItems = await download.GET(new Request('https://cabinet.example/shops/a/export?offset=50&channel=ozon&include_items=true'),
+    { params: Promise.resolve({ tenant: 'a' }) });
+  assert.deepEqual((await withItems.json()).orders[0].items, [{ sku: 'KIT-42', qty: '1.250' }]);
 
   const denied = await download.GET(request, { params: Promise.resolve({ tenant: 'b' }) });
   assert.equal(denied.status, 403);
   assert.equal(calls.at(-1)[1], `${prefix}/b/access?operation=data.export`);
+});
+
+test('sync details accept one exact filter, marketplace channels and the documented limits', () => {
+  const { parseSyncFilters } = syncDetailData;
+  assert.deepEqual(parseSyncFilters({ order_id: 'a'.repeat(64), sync_limit: '1' }), { order_id: 'a'.repeat(64), limit: 1 });
+  assert.deepEqual(parseSyncFilters({ sku: 'A+B/Я'.repeat(25), sync_channel: 'yandex-market-test' }),
+    { sku: 'A+B/Я'.repeat(25), channel: 'yandex-market-test' });
+  assert.deepEqual(parseSyncFilters({ sku: 's'.repeat(128) }), { sku: 's'.repeat(128) });
+  assert.deepEqual(parseSyncFilters({ sku: '📦'.repeat(128) }), { sku: '📦'.repeat(128) });
+  assert.deepEqual(parseSyncFilters({ sku: ' sku  ', sync_limit: '01' }), { sku: ' sku  ', limit: 1 });
+  for (const invalid of [{}, { order_id: ' ', sku: '' }, { order_id: 'a', sku: 'b' }, { order_id: ['a', 'b'] },
+    { order_id: 'a'.repeat(65) }, { sku: 's'.repeat(129) }, { order_id: 'a', sync_channel: 'web' },
+    { sku: 'a', sync_channel: '1c' }, { sku: 'a', sync_limit: '0' }, { sku: 'a', sync_limit: '21' },
+    { sku: 'a', sync_limit: '1.5' }]) {
+    assert.equal(parseSyncFilters(invalid), null);
+  }
+});
+
+test('SaaS usage distinguishes legacy totals, known estimates and events without a price', async () => {
+  const { AiUsagePanel } = await load('../src/app/ai-usage-panel.tsx', { 'react/jsx-runtime': jsxRuntime });
+  const fields = usage => {
+    const html = renderToStaticMarkup(createElement(AiUsagePanel, { usage }));
+    return Object.fromEntries([...html.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)]
+      .map(([, label, value]) => [label, value.replace(/\s/g, ' ')]));
+  };
+  const priced = { tokens: '123', cost_microrubles: '17500', gitsell_credits: '7', unpriced_events: '0' };
+  assert.deepEqual(fields(priced), {
+    'Учтено ИИ-токенов за месяц': '123', 'Учтено кредитов GitSell': '7', 'Расчётная стоимость использования': '0,0175 ₽',
+  });
+  assert.deepEqual(fields({ ...priced, tokens: '140', unpriced_events: '1' }), {
+    'Учтено ИИ-токенов за месяц': '140', 'Учтено кредитов GitSell': '7',
+    'Расчётная стоимость использования': 'Полная оценка недоступна', 'Известная часть стоимости': '0,0175 ₽',
+    'События без оценки стоимости': '1',
+  });
+  assert.deepEqual(fields({ ...priced, cost_microrubles: '0', unpriced_events: '1200' }), {
+    'Учтено ИИ-токенов за месяц': '123', 'Учтено кредитов GitSell': '7',
+    'Расчётная стоимость использования': 'Полная оценка недоступна', 'События без оценки стоимости': '1 200',
+  });
+  assert.equal(fields({ ...priced, gitsell_credits: '0', cost_microrubles: '0' })['Расчётная стоимость использования'], '0 ₽');
+  assert.equal(fields({ ...priced, cost_microrubles: '1' })['Расчётная стоимость использования'], '0,000001 ₽');
+  assert.equal(fields({ ...priced, cost_microrubles: '9007199254740993000001' })['Расчётная стоимость использования'],
+    '9 007 199 254 740 993,000001 ₽');
+  assert.deepEqual(fields({ tokens: '123', cost_microrubles: '0' }), {
+    'Учтено ИИ-токенов за месяц': '123', 'Расходы на ИИ за месяц': '0 ₽',
+  });
+  assert.equal(fields({ tokens: '1234', cost_microrubles: '1500000' })['Расходы на ИИ за месяц'], '1,5 ₽');
+});
+
+test('retry proposals use the cabinet session and only the documented preview and confirmation fields', async t => {
+  const previous = process.env.CORE_BASE_URL;
+  process.env.CORE_BASE_URL = 'http://127.0.0.1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.CORE_BASE_URL;
+    else process.env.CORE_BASE_URL = previous;
+  });
+
+  const id = '425a6c38-23e8-47e1-a668-6fd212e254c8';
+  const record = { id, channel: 'ozon-sandbox', since: '2026-12-13T04:00:00Z', until: '2026-12-13T04:05:00Z',
+    created_at: '2026-12-13T04:05:30Z', expires_at: '2026-12-13T04:15:30Z', source: 'mcp', state: 'pending', confirmed_at: null };
+  let enabled = ['sync', 'sync_retry'];
+  let token = 'owner';
+  let confirmStatus = 200;
+  let previewStatus = 200;
+  let state = record.state;
+  let queued = 0;
+  const calls = [];
+  const base = '/api/v1/seller/shops/a';
+  const retries = `${base}/assistant/sync-retries`;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const { pathname, search } = new URL(url);
+    assert.equal(options.headers.get('Authorization'), `Bearer ${token}`);
+    assert.equal(options.cache, 'no-store');
+    calls.push({ path: pathname + search, method: options.method, body: options.body });
+    if (pathname.endsWith('/access')) {
+      assert.equal(search, '?operation=integrations.manage');
+      if (pathname !== `${base}/access` || token === 'mcp') return new Response(null, { status: 403 });
+      return Response.json({ tenant_id: 'a', name: 'A', role: token === 'staff' ? 'staff' : 'owner', operations: ['integrations.manage'] });
+    }
+    if (pathname === `${base}/assistant`) return Response.json({ enabled, available: enabled });
+    const savedRecord = () => ({ ...record, state, confirmed_at: state === 'queued' ? record.created_at : null,
+      provider_id: 'private-provider', payload: 'private-payload', token: 'private-token' });
+    if (pathname === retries) return Response.json({ records: [savedRecord()] });
+    if (pathname === `${retries}/preview`) {
+      return previewStatus === 200 ? Response.json(savedRecord()) : new Response(null, { status: previewStatus });
+    }
+    assert.equal(pathname, `${retries}/${id}/confirm`);
+    if (confirmStatus !== 200) return new Response(null, { status: confirmStatus });
+    if (state !== 'queued') queued += 1;
+    state = 'queued';
+    return Response.json(savedRecord());
+  });
+  const core = await load('../src/app/core.ts', {
+    'next/headers': { cookies: async () => ({ get: () => ({ value: token }) }) },
+    './order-channels': orderChannels, './order-status': orderStatus,
+  });
+  const retryCore = await load('../src/app/sync-retry-core.ts', { './core': core });
+  const { manageSyncRetry } = await load('../src/app/sync-retry-actions.ts', {
+    './core': core, './agent-panel-data': agentPanelData, './sync-detail-data': syncDetailData, './sync-retry-core': retryCore,
+  });
+  const request = (fields, tenant = 'a') => manageSyncRetry(tenant, { records: [record] }, form(fields));
+  const preview = { operation: 'preview', channel: 'ozon-sandbox', profile: 'ignored', payload: 'ignored' };
+  const confirmation = { operation: 'confirm', proposal: id, channel: 'ignored', source: 'ignored' };
+
+  const proposal = await request(preview);
+  assert.deepEqual(proposal.records, [record]);
+  assert.deepEqual(calls.slice(-2), [
+    { path: `${retries}/preview`, method: 'POST', body: JSON.stringify({ channel: 'ozon-sandbox' }) },
+    { path: retries, method: 'GET', body: undefined },
+  ]);
+  for (const status of [403, 404, 409]) {
+    confirmStatus = status;
+    const refused = await request(confirmation);
+    assert.ok(refused.error);
+    assert.equal(refused.records, undefined);
+    assert.equal(refused.denied, status === 403 ? true : undefined);
+    assert.deepEqual(calls.at(-1), { path: `${retries}/${id}/confirm`, method: 'POST', body: undefined });
+  }
+  confirmStatus = 200;
+  const results = await Promise.all([request(confirmation), request(confirmation)]);
+  for (const accepted of results) {
+    assert.equal(accepted.message, 'Повтор поставлен в очередь.');
+    assert.equal(accepted.records[0].state, 'queued');
+  }
+  assert.equal(queued, 1);
+  previewStatus = 409;
+  assert.match((await request(preview)).error, /нет подходящей неуспешной сверки/);
+  for (const invalid of [{ ...preview, channel: 'web' }, { ...confirmation, proposal: '../foreign' }]) {
+    const before = calls.length;
+    assert.ok((await request(invalid)).error);
+    assert.ok(calls.slice(before).every(call => call.method === 'GET'));
+  }
+
+  enabled = ['sync'];
+  for (const [identity, tenant] of [['owner', 'a'], ['staff', 'a'], ['mcp', 'a'], ['owner', 'b']]) {
+    token = identity;
+    const before = calls.length;
+    assert.deepEqual(await request(confirmation, tenant), { error: 'Доступ запрещён.', denied: true });
+    assert.ok(calls.slice(before).every(call => call.method === 'GET' && !call.path.includes('/sync-retries')));
+  }
+});
+
+test('payment discrepancy journal scopes read-only filters and output to an authorized owner', async t => {
+  const previous = process.env.CORE_BASE_URL;
+  process.env.CORE_BASE_URL = 'http://127.0.0.1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.CORE_BASE_URL;
+    else process.env.CORE_BASE_URL = previous;
+  });
+
+  let token = 'owner';
+  let journalStatus = 200;
+  const orderId = 'a+ 1/Ж';
+  const firstSeen = '2026-12-13T04:00:00Z';
+  const lastSeen = '2026-12-13T04:10:00Z';
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const { pathname, searchParams } = new URL(url);
+    const tenant = pathname.split('/').at(-2);
+    assert.equal(options.headers.get('Authorization'), `Bearer ${token}`);
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.method, 'GET');
+    requests.push({ pathname, filters: Object.fromEntries(searchParams) });
+    if (pathname.endsWith('/access')) {
+      assert.equal(searchParams.get('operation'), 'billing.manage');
+      if (tenant !== 'a' || token === 'buyer') return new Response(null, { status: 403 });
+      return Response.json({ tenant_id: tenant, name: 'Магазин A', role: token === 'staff' ? 'staff' : 'owner',
+        operations: token === 'owner-without-billing' ? [] : ['billing.manage'] });
+    }
+    assert.equal(pathname, '/api/v1/seller/shops/a/payment-discrepancies');
+    if (journalStatus !== 200) return new Response(null, { status: journalStatus });
+    if (searchParams.has('order_id') && searchParams.get('order_id') !== orderId) {
+      return Response.json({ records: [], has_more: false });
+    }
+    const resolved = searchParams.get('state') === 'resolved';
+    return Response.json({ records: [{ order_id: orderId, operation: resolved ? 'refund' : 'payment',
+      reason: 'invalid_response', first_seen_at: firstSeen, last_seen_at: lastSeen, resolved_at: resolved ? lastSeen : null,
+      provider_id: 'private-provider-id', payload: 'private-payload' }], has_more: !resolved && searchParams.get('limit') === '1' });
+  });
+
+  const core = await load('../src/app/core.ts', {
+    'next/headers': { cookies: async () => ({ get: () => ({ value: token }) }) },
+    './order-channels': orderChannels,
+    './order-status': orderStatus,
+  });
+  const filters = await load('../src/app/shops/[tenant]/payment-discrepancies/filters.tsx', {
+    react: { useState }, 'react/jsx-runtime': jsxRuntime,
+  });
+  const { default: JournalPage } = await load('../src/app/shops/[tenant]/payment-discrepancies/page.tsx', {
+    'react/jsx-runtime': jsxRuntime,
+    'next/link': { __esModule: true, default: ({ href, children }) => createElement('a', { href }, children) },
+    '../../../core': core,
+    './filters': filters,
+  });
+  const render = async (tenant = 'a', query = {}) => renderToStaticMarkup(await JournalPage({
+    params: Promise.resolve({ tenant }), searchParams: Promise.resolve(query),
+  }));
+
+  const open = await render();
+  assert.deepEqual(requests.at(-1).filters, { state: 'open', limit: '20' });
+  assert.match(open, /Открытые расхождения.*Оплата.*Не удалось сопоставить ответ/);
+  assert.match(open, /href="\/shops\/a\/order\?id=a%2B\+1%2F%D0%96"/);
+  assert.match(open, /dateTime="2026-12-13T04:10:00Z"/);
+  assert.doesNotMatch(open, /private-provider-id|private-payload/);
+  const resolved = await render('a', { state: 'resolved', order_id: orderId, limit: '50' });
+  assert.deepEqual(requests.at(-1).filters, { state: 'resolved', order_id: orderId, limit: '50' });
+  assert.match(resolved, /Устранённые расхождения.*Возврат/);
+  assert.equal((resolved.match(/dateTime="2026-12-13T04:10:00Z"/g) ?? []).length, 2);
+  assert.match(await render('a', { limit: '1' }), /Достигнут лимит выборки \(1\)/);
+  assert.match(await render('a', { order_id: 'a+', limit: '1' }), /По этому заказу нет открытых расхождений/);
+
+  for (const query of [{ state: 'pending' }, { state: ['open', 'resolved'] }, { limit: '0' }, { limit: '51' },
+    { limit: '1.5' }, { order_id: ' ' }, { order_id: 'x'.repeat(65) }, { order_id: ['a', 'b'] }]) {
+    const before = requests.length;
+    assert.match(await render('a', query), /Проверьте фильтры журнала/);
+    assert.equal(requests.length, before + 1);
+    assert.match(requests.at(-1).pathname, /\/access$/);
+  }
+
+  journalStatus = 503;
+  const error = await render();
+  assert.match(error, /Сервис временно недоступен/);
+  assert.doesNotMatch(error, /<table|private-payload/);
+  journalStatus = 403;
+  assert.doesNotMatch(await render(), /<table|<form/);
+  journalStatus = 200;
+  for (const [identity, tenant] of [['staff', 'a'], ['owner-without-billing', 'a'], ['buyer', 'a'], ['owner', 'b']]) {
+    token = identity;
+    const before = requests.length;
+    const denied = await render(tenant);
+    assert.match(denied, /Доступ запрещён/);
+    assert.doesNotMatch(denied, /<table|<form/);
+    assert.equal(requests.length, before + 1);
+    assert.match(requests.at(-1).pathname, /\/access$/);
+  }
+});
+
+test('seller order detail renders refunds from each authorized Core response', async t => {
+  const previous = process.env.CORE_BASE_URL;
+  process.env.CORE_BASE_URL = 'http://127.0.0.1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.CORE_BASE_URL;
+    else process.env.CORE_BASE_URL = previous;
+  });
+
+  const paid = { id: 'a-order', status: 'paid', channel: 'web', total: '1000.00', currency: 'RUB',
+    created_at: null, payment_status: 'succeeded', guest_email: null, guest_phone: null, shipping: null, items: [] };
+  const refund = (refunded_amount, pending_amount) => ({ currency: 'RUB', refunded_amount, pending_amount });
+  const mixed = { ...paid, refund_summary: refund('250.25', '100.10') };
+  let order = mixed;
+  let token = 'owner';
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const { pathname, search } = new URL(url);
+    const path = pathname + search;
+    const authorization = options.headers.get('Authorization');
+    assert.equal(authorization, `Bearer ${token}`);
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.method, 'GET');
+    requests.push(path);
+    const shops = '/api/v1/seller/shops';
+    if (path === `${shops}/a/access?operation=orders.read` || path === `${shops}/b/access?operation=orders.read`) {
+      if (token === 'denied') return new Response(null, { status: 403 });
+      const tenant_id = pathname.split('/').at(-2);
+      return Response.json({ tenant_id, name: `Магазин ${tenant_id}`, role: token,
+        operations: token === 'owner' ? ['orders.read', 'orders.write'] : ['orders.read'] });
+    }
+    if (path === `${shops}/a/orders/detail?order_id=a-order`) return Response.json(order);
+    if (path === `${shops}/b/orders/detail?order_id=b-order`) return Response.json({ ...paid, id: 'b-order' });
+    if (path === `${shops}/b/orders/detail?order_id=a-order`) return new Response(null, { status: 404 });
+    assert.fail(`Unexpected Core request: ${path}`);
+  });
+
+  const core = await load('../src/app/core.ts', {
+    'next/headers': { cookies: async () => ({ get: () => ({ value: token }) }) },
+    './order-channels': orderChannels,
+    './order-status': orderStatus,
+  });
+  const { default: OrderPage } = await load('../src/app/shops/[tenant]/order/page.tsx', {
+    'react/jsx-runtime': jsxRuntime,
+    'next/link': { __esModule: true, default: ({ href, children }) => createElement('a', { href }, children) },
+    '../../../core': core,
+    '../../../sync-detail-data': syncDetailData,
+    '../../../actions': { changeShop() {} },
+    '../../../action-form': { ActionForm: ({ submit }) => createElement('button', null, submit) },
+  });
+  const render = async (tenant = 'a', id = 'a-order') => renderToStaticMarkup(await OrderPage({
+    params: Promise.resolve({ tenant }), searchParams: Promise.resolve({ id }),
+  }));
+  const fields = html => Object.fromEntries([...html.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)]
+    .map(([, label, value]) => [label, value.replace(/\s/g, ' ')]));
+  const paidFields = { Статус: 'Оплачен', Оплата: 'Оплачен', Итого: '1 000,00 ₽' };
+
+  const owner = await render();
+  assert.deepEqual(fields(owner), { ...paidFields, Возвращено: '250,25 ₽', 'Возврат в обработке': '100,10 ₽' });
+  assert.deepEqual([...owner.matchAll(/<button>([^<]+)<\/button>/g)].map(([, label]) => label), ['Отметить «Упакован»']);
+  token = 'staff';
+  const staff = await render();
+  assert.deepEqual(fields(staff), fields(owner));
+  assert.doesNotMatch(staff, /<button/);
+
+  order = { ...paid, refund_summary: refund('350.35', '0.00') };
+  const refreshed = await render();
+  assert.deepEqual(fields(refreshed), { ...paidFields, Возвращено: '350,35 ₽' });
+  assert.doesNotMatch(refreshed, /100,10|Возврат в обработке/);
+  order = { ...paid, status: 'returned', payment_status: 'refunded', refund_summary: refund('1000.00', '0.00') };
+  assert.deepEqual(fields(await render()), { Статус: 'Возвращён', Оплата: 'Возвращён', Возвращено: '1 000,00 ₽', Итого: '1 000,00 ₽' });
+
+  for (const fixture of [paid, { ...paid, refund_summary: null }, { ...paid, refund_summary: refund('0.00', '0.00') }]) {
+    order = fixture;
+    assert.deepEqual(fields(await render()), paidFields);
+  }
+  order = { ...paid, status: 'new', payment_status: null };
+  assert.deepEqual(fields(await render()), { Статус: 'Новый', Итого: '1 000,00 ₽' });
+  order = { ...paid, refund_summary: refund('-250.25', '0.01') };
+  assert.deepEqual(fields(await render()), { ...paidFields, 'Возврат в обработке': '0,01 ₽' });
+  order = { ...paid, currency: 'USD', refund_summary: refund('9007199254740993.01', '0.00') };
+  assert.equal(fields(await render()).Возвращено, '9 007 199 254 740 993,01 ₽');
+
+  order = mixed;
+  token = 'denied';
+  const beforeDenied = requests.length;
+  const denied = await render();
+  assert.match(denied, /Доступ запрещён/);
+  assert.doesNotMatch(denied, /a-order|250,25|100,10/);
+  assert.deepEqual(requests.slice(beforeDenied), ['/api/v1/seller/shops/a/access?operation=orders.read']);
+
+  token = 'owner';
+  const wrongShop = await render('b');
+  assert.match(wrongShop, /Запись не найдена/);
+  assert.doesNotMatch(wrongShop, /a-order|250,25|100,10/);
+  const otherOrder = await render('b', 'b-order');
+  assert.match(otherOrder, /Заказ b-order/);
+  assert.doesNotMatch(otherOrder, /a-order|250,25|100,10/);
+  assert.deepEqual(fields(otherOrder), paidFields);
 });

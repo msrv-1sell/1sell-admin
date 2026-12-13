@@ -1,20 +1,22 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { ActionForm } from './action-form';
-import { acceptInvitation, emailCode, login, logout } from './actions';
-import { accessCookie, core, failure, seller, shopHref, type Shop } from './core';
+import { acceptInvitation, createShop, emailCode, login, logout, registerSeller, requestShopCode } from './actions';
+import { accessCookie, core, failure, seller, sellerOnboarding, shopHref, type Shop } from './core';
 
 export default async function HomePage() {
   const token = (await cookies()).get(accessCookie)?.value;
   let shops: Shop[] | undefined;
   let mode: string | undefined;
   let error: string | undefined;
+  const selfService = core<{ domain: string | null }>(sellerOnboarding).catch(() => null);
   try {
     if (token) shops = await core<Shop[]>(seller, { token });
     else mode = (await core<{ auth_mode: string }>('/meta/auth-config')).auth_mode;
   } catch (reason) {
     error = failure(reason);
   }
+  const domain = (await selfService)?.domain;
 
   return (
     <main>
@@ -26,6 +28,18 @@ export default async function HomePage() {
         {shops.length ? <ul>{shops.map(({ tenant_id, name, role }) => (
           <li key={tenant_id}><Link href={shopHref(tenant_id)}>{name}</Link> · {role === 'owner' ? 'Владелец' : 'Сотрудник'}</li>
         ))}</ul> : <p>У вашей учётной записи пока нет доступа к магазинам.</p>}
+        {domain && <section aria-labelledby="create-shop">
+          <h2 id="create-shop">Создать магазин</h2>
+          <p>Один магазин на тарифе Free на учётную запись.</p>
+          <ActionForm action={requestShopCode} submit="Получить код для создания магазина">{null}</ActionForm>
+          <ActionForm action={createShop} submit="Создать магазин">
+            <label>Название магазина <input name="name" required maxLength={120} /></label>
+            <label>Имя поддомена .{domain} <input name="slug" required minLength={3} maxLength={63}
+              pattern={'[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]'} autoCapitalize="none" /></label>
+            <label>Код для создания магазина <input name="code" required inputMode="numeric" pattern="[0-9]{4}"
+              autoComplete="one-time-code" /></label>
+          </ActionForm>
+        </section>}
         <h2>Принять приглашение</h2>
         <ActionForm action={acceptInvitation} submit="Принять">
           <label>Идентификатор магазина <input name="tenant" required maxLength={128} /></label>
@@ -57,6 +71,13 @@ export default async function HomePage() {
           <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
           <label>Пароль <input type="password" name="credential" autoComplete="current-password" required /></label>
         </ActionForm>
+        {domain && <details>
+          <summary>Зарегистрироваться</summary>
+          <ActionForm action={registerSeller} submit="Создать учётную запись">
+            <label>Почта <input type="email" name="email" autoComplete="email" required maxLength={254} /></label>
+            <label>Пароль <input type="password" name="password" autoComplete="new-password" required minLength={8} maxLength={1024} /></label>
+          </ActionForm>
+        </details>}
       </>}
     </main>
   );
