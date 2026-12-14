@@ -51,7 +51,8 @@ export function CatalogSpecificationsEditor({ initial, label, externalId, offerI
   const [conflict, setConflict] = useState(false);
   if (initial.version !== loadedVersion) {
     setLoadedVersion(initial.version);
-    if (!draft) setSpecifications(initial);
+    if (!draft || (JSON.stringify(initial.values[draft.name]) === JSON.stringify(specifications.values[draft.name]) &&
+        JSON.stringify(initial.manual?.[draft.name]) === JSON.stringify(specifications.manual?.[draft.name]))) setSpecifications(initial);
   }
   const manual = specifications.manual ?? {};
   const names = [...new Set([...Object.keys(specifications.values), ...Object.keys(manual)])]

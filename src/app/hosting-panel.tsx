@@ -65,8 +65,9 @@ function IncludedAi({ budget, details }: {
     {requests === 0n && reservation > 0n && remaining < reservation && <p className="hosting-warning" data-severity="limit">
       {remaining > 0n ? 'Остатка не хватает для нового обращения.' : 'Сейчас нет доступных токенов для нового обращения.'}
     </p>}
-    <p className="hosting-note">Остаток показан после резервов. Для начала обращения резервируется {numberLabel(reservation)} токенов.
-      Оценка исходит из расхода {numberLabel(average)} токенов на обращение. Фактический расход зависит от запроса.</p>
+    <p className="hosting-note">Остаток показан после резервов. Для короткого текстового обращения резервируется {numberLabel(reservation)} токенов.
+      Оценка исходит из расхода {numberLabel(average)} токенов на такое обращение. Для фото и других медиа действуют отдельные резервы.
+      Фактический расход отображается после вызова.</p>
     <p className="hosting-note">Витрина и кабинет используют общий лимит магазина. Включённый остаток обновится{' '}
       <time dateTime={month.toISOString()}>{utcMonthDay.format(month)} в 00:00 UTC</time>, в том числе при годовой подписке.</p>
   </section>;

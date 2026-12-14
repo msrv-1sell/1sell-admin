@@ -19,11 +19,23 @@ export function CatalogGalleryEditor({ initial, label, externalId, offerId, edit
 }) {
   const router = useRouter();
   const [gallery, setGallery] = useState(initial);
+  const [loadedGallery, setLoadedGallery] = useState(initial);
   const [items, setItems] = useState(initial.items);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [conflict, setConflict] = useState(false);
   const dirty = gallery.items.length !== items.length || items.some((item, index) => gallery.items[index]?.id !== item.id);
+  if (initial !== loadedGallery) {
+    setLoadedGallery(initial);
+    if (!dirty) {
+      setGallery(initial);
+      setItems(initial.items);
+    } else if (gallery.items.every((item, index) => initial.items[index]?.id === item.id)) {
+      const latest = new Map(initial.items.map(item => [item.id, item]));
+      setGallery(initial);
+      setItems([...items.map(item => latest.get(item.id) ?? item), ...initial.items.slice(gallery.items.length)]);
+    }
+  }
 
   function payload() {
     const data = new FormData();
@@ -109,10 +121,11 @@ export function CatalogGalleryEditor({ initial, label, externalId, offerId, edit
         {item.preview_url && (item.kind === 'video'
           ? <video className="variant-photo" src={item.preview_url} aria-label={`Видео ${index + 1}`}
             width={96} height={64} controls playsInline preload="none" />
-          : <img className="variant-photo" src={item.preview_url} alt={`Фото ${index + 1}`}
+          : <img className="variant-photo" src={item.preview_url} alt={item.alt || `Фото ${index + 1}`}
             width={64} height={64} loading="lazy" referrerPolicy="no-referrer" />)}
         <div>
           <div>{index + 1}. {index === 0 ? `Основное ${type}` : type === 'видео' ? 'Видео' : 'Фото'}</div>
+          {item.kind === 'image' && item.alt && <p className="catalog-ai-caption">{item.alt}</p>}
           {editable && <div className="catalog-gallery-controls">
             <button type="button" disabled={busy || index === 0} onClick={() => move(index, index - 1)}
               aria-label={`Переместить ${ordinal} выше`}>Выше</button>

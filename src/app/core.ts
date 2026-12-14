@@ -6,7 +6,7 @@ export { orderStatusLabel } from './order-status';
 
 export type Shop = { tenant_id: string; name: string; role: 'owner' | 'staff' };
 export type Access = Shop & { operations: string[]; order_read_channels?: string[] };
-type CatalogGalleryItem = { id: string; preview_url: string | null; kind: 'image' | 'video' };
+type CatalogGalleryItem = { id: string; preview_url: string | null; kind: 'image' | 'video'; alt?: string | null };
 export type CatalogGallery = {
   version: string;
   items: CatalogGalleryItem[];

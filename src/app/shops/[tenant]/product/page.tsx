@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import { ActionForm } from '../../../action-form';
 import { changeShop } from '../../../actions';
+import { readCatalogAssistant } from '../../../catalog-assistant-server';
 import { checkAccess, core, CoreError, failure, offset, sellerToken, shopApi, shopHref, shopPageFilters, type CatalogGallery, type CatalogSpecifications, type ShopPageQuery } from '../../../core';
 import { CatalogGalleryEditor } from './catalog-gallery';
 import { CatalogSpecificationsEditor } from './catalog-specifications';
+import { CatalogAssistantPanel } from './assistant/panel';
 
 type Variant = {
   id: string;
@@ -59,14 +61,17 @@ export default async function ProductPage({ params, searchParams }: {
     if (typeof externalId !== 'string' || !externalId || externalId.length > 128) throw new CoreError(400);
     const token = await sellerToken();
     const shop = await checkAccess(tenant, token, 'catalog.read');
+    if (shop.tenant_id !== tenant || !shop.operations.includes('catalog.read')) throw new CoreError(403);
     const lookup = new URLSearchParams({ external_id: externalId, limit: String(pageSize), offset: String(variantOffset) });
     const product = await core<Product>(`${shopApi(tenant)}/catalog/detail?${lookup}`, { token });
-    return { shop, product };
+    const assistant = shop.operations.includes('catalog.write')
+      ? await readCatalogAssistant(tenant, token, product.external_id, shop.operations.includes('billing.manage')) : undefined;
+    return { shop, product, assistant };
   }
 
   const result = await loadProduct().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><nav>{back}</nav><p role="alert">{result.error}</p></main>;
-  const { shop, product } = result;
+  const { shop, product, assistant } = result;
   const editable = shop.operations.includes('catalog.write');
   const edit = changeShop.bind(null, tenant, 'variant');
   const editAttributes = changeShop.bind(null, tenant, 'variant-attributes');
@@ -87,6 +92,11 @@ export default async function ProductPage({ params, searchParams }: {
     <h1>{product.title}</h1>
     <p>Внешний ID <code>{product.external_id}</code></p>
     {product.description_md && <p className="product-description">{product.description_md}</p>}
+    {assistant?.kind === 'ready' && <CatalogAssistantPanel key={JSON.stringify([tenant, product.external_id])} state={assistant.state}
+      endpoint={shopHref(tenant) + '/product/assistant'} externalId={product.external_id} remaining={assistant.remaining}
+      description={product.description_md} specifications={product.specifications} gallery={product.gallery} />}
+    {assistant?.kind === 'forbidden' && <p className="catalog-ai-access">Помощник недоступен. Доступ к блоку каталога выдаёт владелец магазина.</p>}
+    {assistant?.kind === 'unavailable' && <p className="catalog-ai-access" role="status">Помощник временно недоступен. Ручное редактирование доступно.</p>}
     <section>
       <h2>Характеристики товара</h2>
       <CatalogSpecificationsEditor key={product.external_id} initial={product.specifications}
