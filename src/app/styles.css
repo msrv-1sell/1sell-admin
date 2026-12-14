@@ -98,6 +98,46 @@ th[scope="row"] { overflow-wrap: anywhere; }
 .integration-profiles dt { font-weight: 600; }
 .integration-profiles dd { margin: .25rem 0 0; }
 .integration-profiles p:last-child { margin-bottom: 0; }
+.provider-profile-page { max-width: 46rem; }
+.provider-profile { overflow-wrap: anywhere; }
+.profile-summary { display: grid; justify-items: start; gap: .4rem; margin-block: 0 1rem; }
+.profile-summary p { margin: 0; }
+.profile-source { color: #43566f; }
+.profile-status { padding: .25rem .6rem; border-radius: .35rem; background: #e8eef5; font-weight: 600; }
+.profile-status[data-state="test"] { color: #17503e; background: #e7f4ed; }
+.profile-status[data-state="misconfigured"] { color: #723b10; background: #fff0dd; }
+.profile-group { display: grid; align-items: stretch; margin: .75rem 0 0; padding: 0; min-inline-size: 0; }
+.profile-group > legend, .profile-package > legend { padding: 0; font-weight: 600; }
+.profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
+.profile-size-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
+.provider-profile :is(input:not([type="checkbox"], [type="hidden"]), select) {
+  box-sizing: border-box; width: 100%; min-width: 0; padding: .55rem .65rem;
+  border: 1px solid #8da1b7; border-radius: .35rem; color: #172436; background: white;
+}
+.provider-profile button {
+  min-width: 0; border: 1px solid #8da1b7; border-radius: .35rem; padding: .55rem .75rem;
+  background: #f3f6fa; color: #173a68;
+}
+.provider-profile button:hover:enabled { background: #e6edf6; }
+.provider-profile .profile-primary { border-color: #164b98; background: #164b98; color: white; font-weight: 600; }
+.provider-profile .profile-primary:hover:enabled { border-color: #123b77; background: #123b77; }
+.provider-profile .profile-danger { border-color: #b3534b; background: white; color: #922b21; }
+.provider-profile .profile-danger:hover:enabled { background: #f9edeb; }
+.provider-profile .profile-danger-confirm { border-color: #922b21; background: #922b21; color: white; font-weight: 600; }
+.provider-profile .profile-danger-confirm:hover:enabled { border-color: #752219; background: #752219; }
+.provider-profile :is(button, input, select):disabled { opacity: .65; cursor: default; }
+.provider-profile :is(button, input, select, summary):focus-visible { outline: 2px solid #164b98; outline-offset: 2px; }
+.profile-checkbox { display: flex; align-items: center; gap: .4rem; }
+.profile-row { display: grid; align-items: start; gap: .5rem; border-top: 1px solid #e4e9f0; margin: 0; padding: .5rem 0; }
+.profile-package { min-inline-size: 0; }
+.profile-row > button, .profile-group > button { justify-self: start; }
+.profile-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+.profile-credentials { border-top: 1px solid #e4e9f0; padding-top: .5rem; }
+.profile-credentials p, .profile-catalog-picker p { margin: 0; }
+.profile-catalog-query { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; }
+.profile-catalog-query label { flex: 1 1 12rem; min-width: 0; }
+.profile-catalog-picker button { overflow-wrap: anywhere; }
+.profile-confirmation { border-top: 1px solid #e4e9f0; margin-top: .75rem; }
 @media (max-width: 430px) {
   .integration-permissions-label, .integration-permissions-label + dd { grid-column: 1 / -1; }
 }

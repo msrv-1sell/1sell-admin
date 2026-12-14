@@ -172,7 +172,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     assert.equal(await page.locator('main').getByRole('alert').count(), 1);
     assert.equal(await profiles('Тестовые профили магазина').count(), 0);
     assert.equal(await page.getByRole('article').count(), 0);
-    assert.ok(!requests.slice(before).some(request => request.path === '/checkout-providers'));
+    assert.ok(!requests.slice(before).some(request => request.path.startsWith('/checkout-providers')));
   };
   await blockedRequest('owner-a', 'b');
   await blockedRequest('staff-a', 'a');
@@ -186,7 +186,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.ok(requests.some(req => req.path === '/access' && req.operation === 'integrations.manage'));
   assert.ok(requests.some(req => req.path === '/checkout-providers'));
   assert.ok(requests.every(req => req.method === 'GET' &&
-    ['/access', '/checkout-providers', '/orders/detail'].includes(req.path)));
+    ['/access', '/checkout-providers', '/checkout-providers/yookassa', '/checkout-providers/cdek', '/orders/detail'].includes(req.path)));
   assert.deepEqual(externalRequests, []);
   assert.deepEqual(javascriptErrors, []);
   console.log('Chromium: test profiles, carrier order at 320/390/1200, RU/EN, isolation, legacy Core and forged card passed');

@@ -1,14 +1,15 @@
 import Link from 'next/link';
-import { checkAccess, core, CoreError, sellerToken, shopApi, shopHref } from '../../../core';
+import { core, CoreError, shopApi, shopHref } from '../../../core';
 import { checkoutProviderIds, checkoutProviderStatuses } from '../../../integrations/checkout-providers';
 import { capabilityLabels, integrationCopy, isKnownPermission } from '../../../integrations/copy';
 import { readLocalRegistry } from '../../../integrations/local-registry';
+import { integrationSession, readProviderProfile } from '../../../integrations/provider-profile-server';
 import {
-  connectorName, integrationCategories, integrationFilters, integrationOperation,
+  connectorName, integrationCategories, integrationFilters,
   matchingConnectors, type Connector, type IntegrationLocale, type IntegrationQuery,
 } from '../../../integrations/registry';
 
-function ConnectorCard({ connector, locale }: { connector: Connector; locale: IntegrationLocale }) {
+function ConnectorCard({ connector, locale, manageHref }: { connector: Connector; locale: IntegrationLocale; manageHref?: string }) {
   const copy = integrationCopy[locale];
   const countryNames = new Intl.DisplayNames(locale, { type: 'region' });
   const languageNames = new Intl.DisplayNames(locale, { type: 'language' });
@@ -39,7 +40,9 @@ function ConnectorCard({ connector, locale }: { connector: Connector; locale: In
           <code>{permission}</code>{!isKnownPermission(permission) && <> · {copy.unknownPermission}</>}
         </li>)}
       </ul>}</dd>
+      {!manageHref && <><dt>{copy.connection}</dt><dd>{copy.connectionWays[connector.runtime]}</dd></>}
     </dl>
+    {manageHref && <p><Link href={manageHref} prefetch={false}>{copy.manageProfile}</Link></p>}
     {connector.repository && <a href={connector.repository} rel="noreferrer">{copy.repository}</a>}
   </article>;
 }
@@ -52,13 +55,7 @@ export default async function IntegrationsPage({ params, searchParams }: {
   const filters = integrationFilters(query);
   const { locale } = filters;
   const copy = integrationCopy[locale];
-  const session = await sellerToken().then(async token => {
-    const access = await checkAccess(tenant, token, integrationOperation);
-    if (access.tenant_id !== tenant || !Array.isArray(access.operations) || !access.operations.includes(integrationOperation)) {
-      throw new CoreError(403);
-    }
-    return { shop: access, token };
-  }).catch((error: unknown) => {
+  const session = await integrationSession(tenant).catch((error: unknown) => {
     const status = error instanceof CoreError ? error.status : 503;
     const message = status === 401 ? copy.signedOut : status === 403 ? copy.denied
       : status === 404 ? copy.notFound : copy.serviceError;
@@ -71,11 +68,13 @@ export default async function IntegrationsPage({ params, searchParams }: {
   </main>;
 
   const { shop, token } = session;
-  const [registry, statuses] = await Promise.all([
+  const [registry, statuses, configuration] = await Promise.all([
     readLocalRegistry(),
     core<unknown>(shopApi(tenant) + '/checkout-providers', { token })
       .then(checkoutProviderStatuses, () => checkoutProviderStatuses(undefined)),
+    Promise.all(checkoutProviderIds.map(id => readProviderProfile(tenant, id, token).catch(() => undefined))),
   ]);
+  const manageable = configuration.flatMap(profile => profile?.can_manage ? [profile.provider] : []);
   const href = shopHref(tenant);
   const route = href + '/integrations';
   const profiles = <section className="integration-profiles" aria-labelledby="checkout-profile-title">
@@ -83,7 +82,7 @@ export default async function IntegrationsPage({ params, searchParams }: {
     <dl>{checkoutProviderIds.map(id => <div key={id}>
       <dt>{copy.checkoutProviders[id]}</dt><dd>{copy.checkoutStatuses[statuses[id]]}</dd>
     </div>)}</dl>
-    <p>{copy.checkoutInstructions}</p>
+    <p>{manageable.length > 0 ? copy.checkoutManageInstructions : copy.checkoutInstructions}</p>
   </section>;
   if (registry.status !== 'ready') return <main lang={locale}>
     <nav><Link href={href}>{copy.back}</Link></nav>
@@ -126,7 +125,11 @@ export default async function IntegrationsPage({ params, searchParams }: {
         <Link href={locale === 'en' ? route + '?lang=en' : route} prefetch={false}>{copy.reset}</Link>}
     </form>
     {matching.length > 0 ? <div className="integration-cards">
-      {matching.map(connector => <ConnectorCard key={connector.id} connector={connector} locale={locale} />)}
+      {matching.map(connector => {
+        const provider = manageable.find(id => connector.id === 'connector.' + id);
+        const manageHref = provider ? `${route}/providers/${provider}?lang=${locale}` : undefined;
+        return <ConnectorCard key={connector.id} connector={connector} locale={locale} manageHref={manageHref} />;
+      })}
     </div> : <p>{connectors.length > 0 ? copy.noMatches : copy.empty}</p>}
   </main>;
 }
