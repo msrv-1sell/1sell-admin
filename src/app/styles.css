@@ -59,6 +59,71 @@ th[scope="row"] { overflow-wrap: anywhere; }
 .sync-retry-clock { white-space: nowrap; }
 .sync-retry-feedback:not(:empty) { margin-block-start: .75rem; }
 [role="alert"] { color: #922b21; }
+.hosting-panel { padding: clamp(.85rem, 3vw, 1.5rem); overflow-wrap: anywhere; }
+.hosting-current h3 { margin: 0; }
+.hosting-current p { margin: .35rem 0 0; }
+.hosting-panel .hosting-block {
+  border: 0; border-top: 1px solid #dfe7ef; border-radius: 0; padding: 1rem 0 0; margin: 1.25rem 0 0;
+}
+.hosting-block h3, .hosting-card h4 { margin: 0 0 .65rem; }
+.hosting-metrics, .hosting-cards {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem;
+}
+.hosting-metrics { margin: .85rem 0; }
+.hosting-metric, .hosting-card {
+  min-width: 0; padding: .7rem .85rem; border: 1px solid #d7e1eb; border-radius: .55rem;
+}
+.hosting-metric { background: #f5f8fc; }
+.hosting-metric dt, .hosting-note, .hosting-card dt, .hosting-plan-terms { color: #43566f; }
+.hosting-metric dd { margin: .25rem 0 0; }
+.hosting-metric strong { font-size: 1.15rem; }
+.hosting-balance { background: #ecf4ff; border-color: #cfdef2; }
+.hosting-balance strong, .hosting-price { font-size: 1.35rem; }
+.hosting-breakdown {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .35rem .85rem;
+  margin: .75rem 0; max-width: 30rem;
+}
+.hosting-breakdown dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.hosting-warning {
+  width: fit-content; max-width: 100%; box-sizing: border-box; padding: .2rem .45rem;
+  background: #fff3da; color: #6a4109; border-radius: .3rem; font-size: .88rem;
+}
+.hosting-warning[data-severity="limit"] { background: #fdece8; color: #872e24; }
+.hosting-note { font-size: .875rem; line-height: 1.4; }
+.hosting-note:last-child { margin-bottom: 0; }
+.hosting-card[data-current="true"] { border-color: #8fb0da; background: #f3f7fd; }
+.hosting-card p { margin: .35rem 0; }
+.hosting-plan-terms { font-weight: 600; }
+.hosting-card dl { display: grid; gap: .4rem; margin: .75rem 0 0; }
+.hosting-card dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .4rem; }
+.hosting-card dl dd { margin: 0; font-weight: 600; }
+.hosting-price, .hosting-saving { font-weight: 650; }
+.hosting-saving { color: #176049; font-size: .875rem; }
+.hosting-offer form { margin-top: .75rem; }
+.hosting-offer form fieldset { margin: 0; }
+.hosting-primary, .hosting-secondary, .hosting-offer fieldset button {
+  border: 1px solid #234f92; border-radius: .4rem; padding: .42rem .65rem; font-weight: 600;
+}
+.hosting-primary, .hosting-offer fieldset button { background: #234f92; color: white; }
+.hosting-secondary { background: #f3f7fd; color: #234f92; }
+.hosting-panel :focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+.hosting-panel button:disabled { opacity: .65; cursor: default; }
+.hosting-invoice-feedback:empty { display: none; }
+.hosting-time, .hosting-amount, .hosting-panel thead th { white-space: nowrap; overflow-wrap: normal; }
+.hosting-amount { font-variant-numeric: tabular-nums; }
+.hosting-panel table { min-width: 30rem; }
+.hosting-pack-list { display: none; }
+.hosting-model-usage dl { margin-bottom: 0; }
+.hosting-model-usage dd { margin-inline-start: 1rem; margin-block-end: .4rem; }
+@media (max-width: 35rem) {
+  .hosting-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+  .hosting-metric, .hosting-card { padding: .6rem; }
+  .hosting-pack-table { display: none; }
+  .hosting-pack-list { display: grid; gap: .55rem; padding: 0; margin: 0; list-style: none; }
+  .hosting-pack-list .hosting-pack-number { margin: 0; font: .85rem/1.45 ui-monospace, monospace; }
+  .hosting-pack-list dl dt { min-width: max-content; }
+  .hosting-pack-list dl dd { text-align: end; }
+}
 .appearance-preview-modes, .appearance-uploads { display: flex; flex-wrap: wrap; gap: .75rem; }
 .appearance-preview-modes button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor; }
 .appearance-preview {

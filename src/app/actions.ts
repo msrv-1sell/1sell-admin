@@ -9,6 +9,7 @@ import { CATALOG_UPLOAD_LIMITS } from './catalog-media';
 import { agentBlocks, canManageSyncRetries, isAgentReadBlock, type AgentReport } from './agent-panel-data';
 import { appearanceCopy, appearanceError } from './appearance-copy';
 import { navigationTargets, type NavigationTarget } from './appearance-data';
+import { isAiPackOffer, positiveDecimal, type AiPackInvoice, type AiPackOffer } from './hosting-data';
 import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
 import { accessCookie, checkAccess, core, CoreError, failure, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
@@ -261,11 +262,21 @@ export async function createShop(_: FormResult, data: FormData): Promise<FormRes
   redirect(destination);
 }
 
+async function billingOwner(tenant: string) {
+  const token = await sellerToken();
+  const shop = await checkAccess(tenant, token, 'billing.manage');
+  if (shop.tenant_id !== tenant || shop.role !== 'owner' || !shop.operations.includes('billing.manage')) throw new CoreError(403);
+  return token;
+}
+
 export async function requestProInvoice(tenant: string, _: FormResult, data: FormData): Promise<FormResult> {
   try {
+    const token = await billingOwner(tenant);
+    const amount = field(data, 'amount_kopecks', 12);
+    if (!positiveDecimal(amount)) throw new CoreError(400);
     await core(`${shopApi(tenant)}/hosting/invoices`, {
-      method: 'POST', token: await sellerToken(), body: {
-        amount_kopecks: field(data, 'amount_kopecks', 12),
+      method: 'POST', token, body: {
+        amount_kopecks: amount,
         period_start: field(data, 'period_start', 48), period_end: field(data, 'period_end', 48),
       },
     });
@@ -276,6 +287,27 @@ export async function requestProInvoice(tenant: string, _: FormResult, data: For
       return { message: 'Условия изменились. Обновите страницу и проверьте сумму и период.' };
     }
     return { message: failure(error) };
+  }
+}
+
+export async function requestAiPackInvoice(tenant: string, offer: AiPackOffer, requestId: string): Promise<{ message: string; issued: boolean }> {
+  try {
+    const token = await billingOwner(tenant);
+    if (!isAiPackOffer(offer) || typeof requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) throw new CoreError(400);
+    const invoice = await core<AiPackInvoice>(shopApi(tenant) + '/hosting/ai-pack-invoices', {
+      method: 'POST', token,
+      body: { request_id: requestId, code: offer.code, tokens: offer.tokens, amount_kopecks: offer.amount_kopecks },
+    });
+    revalidatePath(shopHref(tenant));
+    const message = invoice.status === 'paid' ? `Счёт ${invoice.external_number} уже оплачен.`
+      : `Счёт ${invoice.external_number} выставлен и ожидает оплаты.`;
+    return { message, issued: true };
+  } catch (error) {
+    const conflict = error instanceof CoreError && error.status === 409;
+    return { issued: false, message: conflict
+      ? 'Предложение изменилось или этот запрос уже использован для другого счёта. Обновите страницу.'
+      : failure(error) };
   }
 }
 

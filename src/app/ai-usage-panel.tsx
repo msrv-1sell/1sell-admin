@@ -17,9 +17,9 @@ export function AiUsagePanel({ usage }: { usage: AiUsage }) {
   const unpriced = usage.unpriced_events === undefined ? undefined : BigInt(usage.unpriced_events);
   const complete = unpriced === 0n;
 
-  return <section aria-labelledby="ai-usage-title">
+  return <section className="hosting-block hosting-model-usage" aria-labelledby="ai-usage-title">
     <h3 id="ai-usage-title">Использование ИИ за месяц (UTC)</h3>
-    <p>Учёт использования модели ведётся отдельно от подписки SaaS.</p>
+    <p className="hosting-note">Расчёт расхода модели. Суммы счетов за подписку и пакеты указаны в их историях.</p>
     <dl>
       <dt>Учтено ИИ-токенов за месяц</dt><dd>{BigInt(usage.tokens).toLocaleString('ru-RU')}</dd>
       {usage.gitsell_credits !== undefined && <>

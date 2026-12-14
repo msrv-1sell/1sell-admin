@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ActionForm } from '../../action-form';
-import { AiUsagePanel, type AiUsage } from '../../ai-usage-panel';
+import type { Hosting } from '../../hosting-data';
+import { HostingPanel } from '../../hosting-panel';
 import { SellerAgentPanel } from '../../seller-agent-panel';
 import { canManageSyncRetries } from '../../agent-panel-data';
 import { integrationOperation } from '../../integrations/registry';
@@ -9,7 +10,7 @@ import { additionalOrderReadChannels, canReadOrderSource, externalOrderAmount, o
 import { SyncReport, type SyncData } from '../../sync-report';
 import { SyncDetailSearch } from '../../sync-detail-search';
 import { parseSyncFilters, selectSyncDetail, syncDetailOperations, syncFilterNames, type SyncDetail, type SyncSearchParams } from '../../sync-detail-data';
-import { changeShop, logout, requestProInvoice } from '../../actions';
+import { changeShop, logout } from '../../actions';
 import {
   catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannels, ordersQuery,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
@@ -22,18 +23,6 @@ type Product = {
 type CatalogCategory = { value: string; title: string; path: string | null };
 type Order = { id: string; status: string; total: string | number | null; currency?: string | null; channel: string | null; created_at: string };
 type Staff = { user_id: number; email: string; revoked_at: string | null };
-type HostingPeriodStatus = 'unpaid' | 'scheduled' | 'active' | 'expired';
-type HostingInvoice = {
-  external_number: string; plan: string; amount_kopecks: string;
-  period_start: string; period_end: string; period_status: HostingPeriodStatus;
-};
-type Hosting = {
-  plan: string; orders_count: number; agent_orders_count: number; orders_limit: number | null;
-  sku_count: number; sku_limit: number | null; period_end: string | null; invoices?: HostingInvoice[];
-  pro_quote?: Pick<HostingInvoice, 'amount_kopecks' | 'period_start' | 'period_end'> | null;
-  ai_usage?: AiUsage;
-  assistant_budget?: { limit: string; used: string; reserved: string; remaining: string };
-};
 type PublishedSaleTerms = {
   version: string | null;
   document_url: string | null;
@@ -45,19 +34,8 @@ type PublishedSaleTerms = {
 };
 
 const pageSize = 50;
-const planLabels: Record<string, string> = { free: 'Free', pro: 'Pro', enterprise: 'Enterprise' };
-const periodLabels: Record<HostingPeriodStatus, string> = {
-  unpaid: 'Ожидает оплаты', scheduled: 'Оплачен, начнётся позже', active: 'Действует', expired: 'Завершён',
-};
-const hostingDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
+const orderDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
-
-function invoiceAmount(kopecks: string) {
-  const amount = BigInt(kopecks);
-  const fractional = (amount % 100n).toString().padStart(2, '0');
-  return rubles.formatToParts(amount / 100n).map(part => part.type === 'fraction' ? fractional : part.value).join('');
-}
-
 export default async function ShopPage({ params, searchParams }: {
   params: Promise<{ tenant: string }>;
   searchParams: Promise<ShopPageQuery & SyncSearchParams>;
@@ -154,6 +132,7 @@ export default async function ShopPage({ params, searchParams }: {
       <nav>
         <Link href="/">Мои магазины</Link>
         {allowed(integrationOperation) && <Link href={`${shopHref(tenant)}/integrations`} prefetch={false}>Интеграции</Link>}
+        {hosting && <Link href="#hosting">Тариф SaaS</Link>}
         <form action={logout}><button>Выйти</button></form>
       </nav>
       <h1>{shop.name}</h1>
@@ -299,7 +278,7 @@ export default async function ShopPage({ params, searchParams }: {
             : order.total == null ? '—' : rubles.format(Number(order.total));
           return <details key={order.id}>
             <summary>{order.id} · {orderStatusLabel(order.status)} · {total}</summary>
-            <p>{orderSourceLabel(order.channel, names)} · <time dateTime={order.created_at}>{hostingDate.format(new Date(order.created_at))} UTC</time></p>
+            <p>{orderSourceLabel(order.channel, names)} · <time dateTime={order.created_at}>{orderDate.format(new Date(order.created_at))} UTC</time></p>
             <p><Link href={`${shopHref(tenant)}/order?${new URLSearchParams({ ...shopFilters, id: order.id })}`}>Открыть заказ</Link></p>
             {allowed('orders.write') && next && <ActionForm
               action={changeShop.bind(null, tenant, 'fulfillment')}
@@ -357,67 +336,7 @@ export default async function ShopPage({ params, searchParams }: {
         </ActionForm>
       </section>}
 
-      {hosting && <section id="hosting">
-        <h2>Тариф SaaS</h2>
-        {hosting.error && <p role="alert">{hosting.error}</p>}
-        {hosting.data && <>
-          <dl>
-            <dt>План</dt><dd>{planLabels[hosting.data.plan] ?? hosting.data.plan}</dd>
-            <dt>Заказы за месяц</dt><dd>{hosting.data.orders_count} / {hosting.data.orders_limit ?? 'без лимита'}</dd>
-            <dt>Заказы через агента за месяц</dt><dd>{hosting.data.agent_orders_count}</dd>
-            <dt>SKU</dt><dd>{hosting.data.sku_count} / {hosting.data.sku_limit ?? 'без лимита'}</dd>
-            <dt>Конец оплаченного периода</dt>
-            <dd>{hosting.data.period_end
-              ? <time dateTime={hosting.data.period_end}>{hostingDate.format(new Date(hosting.data.period_end))} UTC</time>
-              : '—'}</dd>
-          </dl>
-          {hosting.data.ai_usage && <AiUsagePanel usage={hosting.data.ai_usage} />}
-          {hosting.data.assistant_budget && <section aria-labelledby="assistant-tokens">
-            <h3 id="assistant-tokens">Токены встроенного помощника</h3>
-            <dl>
-              <dt>Месячный лимит UTC</dt><dd>{BigInt(hosting.data.assistant_budget.limit).toLocaleString('ru-RU')}</dd>
-              <dt>Израсходовано</dt><dd>{BigInt(hosting.data.assistant_budget.used).toLocaleString('ru-RU')}</dd>
-              <dt>Зарезервировано</dt><dd>{BigInt(hosting.data.assistant_budget.reserved).toLocaleString('ru-RU')}</dd>
-              <dt>Осталось</dt><dd>{BigInt(hosting.data.assistant_budget.remaining).toLocaleString('ru-RU')}</dd>
-            </dl>
-          </section>}
-          {hosting.data.pro_quote && <ActionForm action={requestProInvoice.bind(null, tenant)} submit="Выставить счёт за SaaS Pro">
-            <p>{invoiceAmount(hosting.data.pro_quote.amount_kopecks)} за период с{' '}
-              {hostingDate.format(new Date(hosting.data.pro_quote.period_start))} по{' '}
-              {hostingDate.format(new Date(hosting.data.pro_quote.period_end))} UTC.</p>
-            <input type="hidden" name="amount_kopecks" value={hosting.data.pro_quote.amount_kopecks} />
-            <input type="hidden" name="period_start" value={hosting.data.pro_quote.period_start} />
-            <input type="hidden" name="period_end" value={hosting.data.pro_quote.period_end} />
-          </ActionForm>}
-          {hosting.data.invoices && <>
-            <h3 id="hosting-invoices">Счета за SaaS</h3>
-            {hosting.data.invoices.length === 0 ? <p>Счетов пока нет.</p> : (
-              <div className="table-scroll" role="region" aria-labelledby="hosting-invoices" tabIndex={0}>
-                <table aria-labelledby="hosting-invoices">
-                  <thead><tr>
-                    <th scope="col">Номер</th><th scope="col">План</th><th scope="col">Сумма</th>
-                    <th scope="col">Период (UTC)</th><th scope="col">Статус</th>
-                  </tr></thead>
-                  <tbody>{hosting.data.invoices.map(invoice => (
-                    <tr key={invoice.external_number}>
-                      <th scope="row">{invoice.external_number}</th>
-                      <td>{planLabels[invoice.plan] ?? invoice.plan}</td>
-                      <td>{invoiceAmount(invoice.amount_kopecks)}</td>
-                      <td>
-                        <time dateTime={invoice.period_start}>{hostingDate.format(new Date(invoice.period_start))}</time>
-                        {' — '}
-                        <time dateTime={invoice.period_end}>{hostingDate.format(new Date(invoice.period_end))}</time>
-                      </td>
-                      <td>{periodLabels[invoice.period_status]}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </div>
-            )}
-          </>}
-        </>}
-        <p>Изменение тарифа SaaS оформляет оператор.</p>
-      </section>}
+      {hosting && <HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'} />}
     </main>
   );
 }
