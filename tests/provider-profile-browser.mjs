@@ -63,7 +63,14 @@ const stub = createServer(async (req, res) => {
     return send(200, profiles[tenant][provider]);
   }
   assert.equal(req.method, 'PUT');
-  if (Object.values(body.credentials).some(key => key.endsWith('REJECT'))) return send(422, { message: SENTINEL + 'ERR' });
+  if (Object.values(body.credentials).some(key => key.endsWith('REJECT'))) {
+    return send(422, { error: { code: 'checkout_provider_invalid_input', message: SENTINEL + 'ERR',
+      details: { errors: [{ loc: ['body', 'credentials', 'secret_key'], type: 'string_too_short' }] } } });
+  }
+  if (Object.values(body.credentials).some(key => key.endsWith('ECHO'))) {
+    return send(422, { detail: [{ loc: ['body', 'credentials', 'secret_key'], type: 'string_too_short',
+      input: SENTINEL + 'ECHO', ctx: { error: SENTINEL + 'CONTEXT' } }] });
+  }
   profiles[tenant][provider] = { ...stored, source: 'seller', status: 'test', version: version(++revision), settings: body.settings };
   return send(200, { ...profiles[tenant][provider], credentials: body.credentials });
 });
@@ -75,7 +82,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   page.on('response', response => {
     const request = response.request();
     assert.doesNotMatch(request.url(), new RegExp(SENTINEL));
-    if (['document', 'fetch', 'xhr'].includes(request.resourceType()) && response.status() >= 200 && response.status() < 500) {
+    const checkedSeparately = response.status() === 422 &&
+      new URL(request.url()).pathname === '/shops/a/integrations/providers/yookassa/profile';
+    if (!checkedSeparately && ['document', 'fetch', 'xhr'].includes(request.resourceType()) &&
+        response.status() >= 200 && response.status() < 500) {
       noSecrets.push(response.text().then(text => !text.includes(SENTINEL), () => true));
     }
   });
@@ -124,11 +134,21 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.deepEqual(mutations.at(-1), { method: 'POST', provider: 'yookassa', action: 'check', tenant: 'a',
     body: { expected_version: null, settings: { shop_id: '123', receipt: { mode: 'with_payment', vat_code: 1,
       payment_subject: 'commodity', payment_mode: 'full_payment', delivery_vat_code: 2 } }, credentials: { secret_key: SENTINEL + 'FIRST' } } });
-  await input('Секретный ключ').fill(SENTINEL + 'REJECT');
-  await button('Сохранить тестовый профиль').click();
-  await alert('Проверьте настройки').waitFor();
-  assert.equal(await input('Секретный ключ').inputValue(), '');
-  assert.equal(profiles.a.yookassa.settings, null);
+  for (const rejected of ['REJECT', 'ECHO']) {
+    await input('Секретный ключ').fill(SENTINEL + rejected);
+    const failure = page.waitForResponse(response => response.status() === 422 &&
+      new URL(response.url()).pathname === api('yookassa') && response.request().method() === 'POST');
+    await button('Сохранить тестовый профиль').click();
+    const response = await failure;
+    assert.equal(response.headers()['cache-control'], 'private, no-store');
+    await alert('Проверьте настройки').waitFor();
+    assert.equal(await input('Секретный ключ').inputValue(), '');
+    assert.equal(profiles.a.yookassa.settings, null);
+    assert.ok(await verifyNoKeyPersistence());
+    const direct = await send('yookassa', 'a', new URL(page.url()).origin, { operation: 'save', ...mutations.at(-1).body });
+    assert.equal(direct.status(), 422);
+    assert.deepEqual(await direct.json(), { error: 422 });
+  }
   await input('Секретный ключ').fill(SENTINEL + 'SAVE');
   await button('Сохранить тестовый профиль').click();
   await status('Тестовый профиль сохранён.').waitFor();

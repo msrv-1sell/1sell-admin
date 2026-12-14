@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  parseAssistantChanges, parseAssistantDraftRequest, projectAssistantDraft, projectAssistantState,
+  catalogAssistantDraftReason, parseAssistantChanges, parseAssistantDraftRequest, projectAssistantDraft, projectAssistantState,
 } from '../src/app/catalog-assistant-data.ts';
 
 const requestId = '95cd86e1-4f37-450e-ba20-bf236ae8ed69';
@@ -10,6 +10,21 @@ const version = 'a'.repeat(64);
 const photo = 'b'.repeat(64);
 const command = { external_id: 'Горшок / 1', expected_version: version, request_id: requestId,
   action: 'content', instruction: '', fields: ['description'] };
+
+test('catalog assistant maps validation locations to fixed guidance and ignores raw diagnostics', () => {
+  const issue = { loc: ['body', 'instruction'], type: 'string_too_long' };
+  assert.equal(catalogAssistantDraftReason(422, { error: { code: 'validation_error', details: { errors: [issue] } } }),
+    'shorten_instruction');
+  assert.equal(catalogAssistantDraftReason(422, { detail: [{ ...issue, input: 'synthetic input', ctx: { error: 'synthetic context' } }] }),
+    'shorten_instruction');
+  assert.equal(catalogAssistantDraftReason(422, { error: { code: 'catalog_ai_invalid_input', details: { errors: [
+    { ...issue, loc: ['body', 'photo_id'], message: 'synthetic details' },
+  ] } } }), undefined);
+  assert.equal(catalogAssistantDraftReason(422, { error: { code: 'catalog_ai_invalid_input' } }), 'shorten_instruction');
+  assert.equal(catalogAssistantDraftReason(422, { error: { code: 'catalog_ai_privacy_blocked' } }), 'photo_blocked');
+  assert.equal(catalogAssistantDraftReason(409, { error: { code: 'catalog_ai_request_pending' } }), 'pending');
+  assert.equal(catalogAssistantDraftReason(502, { error: { code: 'catalog_ai_privacy_blocked' } }), undefined);
+});
 
 test('catalog assistant only accepts exact actions, IDs and selected fields', () => {
   assert.deepEqual(parseAssistantDraftRequest(command), command);

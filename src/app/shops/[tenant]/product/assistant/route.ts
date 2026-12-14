@@ -1,5 +1,5 @@
 import {
-  assistantRecord, catalogAssistantUuid, parseAssistantChanges, parseAssistantDraftRequest, projectAssistantDraft,
+  catalogAssistantDraftReason, catalogAssistantUuid, parseAssistantChanges, parseAssistantDraftRequest, projectAssistantDraft,
 } from '../../../../catalog-assistant-data';
 import { catalogAssistantPath, readAssistantRemaining } from '../../../../catalog-assistant-server';
 import { checkAccess, core, coreResponse, CoreError, sellerToken } from '../../../../core';
@@ -11,14 +11,8 @@ const messages = [400, 401, 403, 404, 409, 413, 422, 429, 502, 503, 504];
 
 async function draftError(upstream: Response) {
   const { status } = upstream;
-  const error = status === 422 || status === 409 ? assistantRecord(await upstream.json().catch(() => undefined)) : undefined;
-  const detail = assistantRecord(error?.error) ?? assistantRecord(error?.detail);
-  const code = detail?.code;
-  const reason = code === 'catalog_ai_invalid_input' ? 'shorten_instruction'
-    : code === 'catalog_ai_request_pending' ? 'pending'
-    : code === 'catalog_ai_draft_expired' ? 'expired'
-    : code === 'catalog_ai_privacy_blocked' ? 'photo_blocked'
-    : code === 'catalog_ai_photo_unavailable' ? 'photo_unavailable' : undefined;
+  const body: unknown = status === 422 || status === 409 ? await upstream.json().catch(() => undefined) : undefined;
+  const reason = catalogAssistantDraftReason(status, body);
   const safeStatus = messages.includes(status) ? status : 503;
   return Response.json({ error: safeStatus, reason }, { status: safeStatus, headers: responseHeaders });
 }

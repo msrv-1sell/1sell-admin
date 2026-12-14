@@ -50,6 +50,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   await open('/shops/a');
   assert.equal(await page.getByRole('heading', { name: 'Синхронизации', exact: true }).count(), 1);
   assert.equal(await page.getByRole('heading', { name: 'Тариф SaaS', exact: true }).count(), 1);
+  assert.equal(await page.locator('#hosting').getByText(/лимит неизвестен/).count(), 2);
   assert.equal(await alerts.count(), 0);
   await page.getByRole('link', { name: 'Интеграции', exact: true }).click();
   await page.waitForURL('**' + route);

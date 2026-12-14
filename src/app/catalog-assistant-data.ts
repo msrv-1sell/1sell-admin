@@ -53,6 +53,29 @@ export function assistantRecord(value: unknown): Record<string, unknown> | undef
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
 }
 
+function instructionTooLong(issue: unknown) {
+  const entry = assistantRecord(issue);
+  const location = entry?.loc;
+  return Array.isArray(location) && location.length === 2 && location[0] === 'body' && location[1] === 'instruction' &&
+    (entry?.type === 'string_too_long' || entry?.code === 'string_too_long');
+}
+
+export function catalogAssistantDraftReason(status: number, body: unknown) {
+  const error = assistantRecord(body);
+  const detail = assistantRecord(error?.error) ?? assistantRecord(error?.detail);
+  const code = detail?.code;
+  if (status === 409) {
+    if (code === 'catalog_ai_request_pending') return 'pending';
+    if (code === 'catalog_ai_draft_expired') return 'expired';
+  }
+  if (status !== 422) return;
+  if (code === 'catalog_ai_privacy_blocked') return 'photo_blocked';
+  if (code === 'catalog_ai_photo_unavailable') return 'photo_unavailable';
+  const errors = assistantRecord(detail?.details)?.errors ?? error?.detail;
+  const issues = Array.isArray(errors) ? errors : [];
+  if (issues.some(instructionTooLong) || (code === 'catalog_ai_invalid_input' && !issues.length)) return 'shorten_instruction';
+}
+
 function bounded(value: unknown, maximum: number): value is string {
   return typeof value === 'string' && Array.from(value).length <= maximum;
 }

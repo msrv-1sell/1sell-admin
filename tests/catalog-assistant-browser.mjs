@@ -24,7 +24,7 @@ let lostDraft = false;
 let pendingDraft = false;
 let lostApply = false;
 let conflict = false;
-let shortInput = false;
+let inputError;
 let privacyBlocked = false;
 let description = originalDescription;
 let specifications = { 'Объём': '2 л', 'Цвет': 'Песочный' };
@@ -78,7 +78,7 @@ const stub = createServer(async (req, res) => {
   const body = JSON.parse(Buffer.concat(chunks).toString());
   writes.push({ route, body });
   if (route === '/catalog/assistant/drafts') {
-    if (shortInput) return send(422, { error: { code: 'catalog_ai_invalid_input', message: 'do not expose this provider error' } });
+    if (inputError) return send(422, inputError);
     if (privacyBlocked) return send(422, { error: { code: 'catalog_ai_privacy_blocked', message: 'private refusal details' } });
     const prior = attempts.get(body.request_id);
     if (prior && pendingDraft) return send(409, { error: { code: 'catalog_ai_request_pending' } });
@@ -256,10 +256,26 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(await review.count(), 0);
 
   await choose('content');
-  shortInput = true;
-  await create();
-  await displayed('Сократите инструкцию. Название товара тоже входит в запрос.');
-  shortInput = false;
+  const advice = 'Сократите инструкцию. Название товара тоже входит в запрос.';
+  const invalid = 'Проверьте выбранные поля, длину текста и фотографию.';
+  for (const [payload, hint, expected] of [
+    [{ error: { code: 'catalog_ai_invalid_input', message: 'SYNTHETIC_422_MESSAGE' } }, advice, { reason: 'shorten_instruction' }],
+    [{ error: { code: 'validation_error', details: { errors: [{ loc: ['body', 'instruction'], type: 'string_too_long' }] } } },
+      advice, { reason: 'shorten_instruction' }],
+    [{ error: { code: 'catalog_ai_invalid_input', details: { errors: [{ loc: ['body', 'photo_id'], type: 'string_pattern_mismatch',
+      input: 'SYNTHETIC_422_INPUT', ctx: { error: 'SYNTHETIC_422_CONTEXT' } }] } } }, invalid, {}],
+  ]) {
+    inputError = payload;
+    const failed = page.waitForResponse(response => response.status() === 422 &&
+      new URL(response.url()).pathname === '/shops/a/product/assistant' && response.request().method() === 'POST');
+    await create();
+    const response = await failed;
+    assert.equal(response.headers()['cache-control'], 'private, no-store');
+    assert.deepEqual(await response.json(), { error: 422, ...expected });
+    await displayed(hint);
+    assert.doesNotMatch(await page.content(), /SYNTHETIC_422_/);
+  }
+  inputError = undefined;
   conflict = true;
   await create();
   await displayed(/Обновите карточку перед повтором/);

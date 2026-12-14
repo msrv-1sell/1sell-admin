@@ -19,11 +19,14 @@ function Amount({ value }: { value: string }) {
   return <span className="hosting-amount">{invoiceAmount(value, true)}</span>;
 }
 
-function Quota({ label, used, limit }: { label: string; used: number; limit: number | null }) {
-  const warning = limit === null ? null : quotaWarning(BigInt(used), BigInt(limit));
+function Quota({ label, used, limit }: { label: string; used: number; limit?: number | null }) {
+  const known = typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 0;
+  const usedKnown = Number.isSafeInteger(used) && used >= 0;
+  const warning = known && usedKnown ? quotaWarning(BigInt(used), BigInt(limit)) : null;
   return <div className="hosting-metric">
     <dt>{label}</dt>
-    <dd><strong>{numberLabel(used)}</strong> {limit === null ? '· без лимита' : `из ${numberLabel(limit)}`}</dd>
+    <dd><strong>{usedKnown ? numberLabel(used) : '—'}</strong>{' '}
+      {limit === null ? '· без лимита' : known ? `из ${numberLabel(limit)}` : '· лимит неизвестен'}</dd>
     {warning !== null && <dd className="hosting-warning" data-severity={warning === 100 ? 'limit' : 'near'}>
       {warning === 100 ? 'Лимит достигнут' : `Достигнуто ${warning}% лимита`}
     </dd>}

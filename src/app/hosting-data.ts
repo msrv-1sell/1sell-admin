@@ -35,9 +35,9 @@ export type Hosting = {
   plan: string;
   orders_count: number;
   agent_orders_count: number;
-  orders_limit: number | null;
+  orders_limit?: number | null;
   sku_count: number;
-  sku_limit: number | null;
+  sku_limit?: number | null;
   period_end: string | null;
   invoices?: HostingInvoice[];
   pro_quote?: ProQuote | null;
