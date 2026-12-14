@@ -8,12 +8,8 @@ import { type AppearanceEditor } from './appearance-data';
 import { SyncDetailReport, SyncReport } from './sync-report';
 import { SyncLookupFields } from './sync-detail-search';
 import { syncDetailBlocks } from './sync-detail-data';
+import { externalOrderAmount, isExternalOrderSource, orderSourceLabel } from './order-channels';
 
-const channels: Record<string, string> = {
-  ozon: 'Ozon', wildberries: 'Wildberries', 'yandex-market': 'Яндекс Маркет', web: 'Витрина', agent: 'Агент',
-  'ozon-sandbox': 'Ozon · песочница', 'wildberries-sandbox': 'Wildberries · песочница',
-  'yandex-market-test': 'Яндекс Маркет · тест',
-};
 const stateLabels: Record<string, string> = {
   pending: 'В очереди', running: 'Выполняется', retry_scheduled: 'Назначен повтор', succeeded: 'Завершён',
   failed: 'Ошибка', new: 'Новый', paid: 'Оплачен', packed: 'Упакован', shipped: 'Отправлен',
@@ -24,7 +20,9 @@ const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RU
 function value(value: unknown) { return typeof value === 'string' || typeof value === 'number' ? String(value) : '—'; }
 function time(value: unknown) { return typeof value === 'string' ? `${date.format(new Date(value))} UTC` : '—'; }
 
-export function AgentReportForm({ tenant, settings }: { tenant: string; settings: AgentSettings }) {
+export function AgentReportForm({ tenant, settings, orderNames }: {
+  tenant: string; settings: AgentSettings; orderNames: Record<string, string>;
+}) {
   const [result, dispatch, pending] = useActionState(requestAgentReport.bind(null, tenant), { message: '' } as FormResult);
   const [block, setBlock] = useState(settings.can_ask ? 'question' : settings.available.find(isAgentReadBlock) ?? '');
   const [edited, setEdited] = useState(false);
@@ -68,10 +66,13 @@ export function AgentReportForm({ tenant, settings }: { tenant: string; settings
         <table>
           <thead><tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
           <tbody>{report.records.map((row, index) => {
+            const channel = typeof row.channel === 'string' ? row.channel : null;
+            const external = isExternalOrderSource(channel);
             const cells = report.block === 'catalog' ? [value(row.title), value(row.external_id), value(row.category_title),
               row.min_price == null ? '—' : rubles.format(Number(row.min_price))]
-              : [value(row.id), channels[value(row.channel)] ?? value(row.channel),
-                stateLabels[value(row.status)] ?? value(row.status), value(row.total), time(row.created_at)];
+              : [value(row.id), channel ? orderSourceLabel(channel, orderNames) : '—',
+                stateLabels[value(row.status)] ?? value(row.status),
+                external ? externalOrderAmount(row.total, row.currency) : value(row.total), time(row.created_at)];
             return <tr key={String(row.id ?? row.operation ?? row.channel ?? index)}>
               {cells.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}
             </tr>;

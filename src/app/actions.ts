@@ -1,5 +1,7 @@
 'use server';
 
+import { additionalOrderReadChannels, canReadOrderSource } from './order-channels';
+
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
@@ -86,6 +88,12 @@ export async function requestAgentReport(tenant: string, _: FormResult, data: Fo
     }
     if (!isAgentReadBlock(agentReport.block)) throw new CoreError(502);
     if (agentReport.block === 'sync' && agentReport.detail === true) agentReport = selectSyncDetail(agentReport);
+    if (agentReport.block === 'orders') {
+      const shop = await checkAccess(tenant, token, 'orders.read');
+      if (shop.tenant_id !== tenant) throw new CoreError(403);
+      const additional = additionalOrderReadChannels(shop);
+      agentReport = { ...agentReport, records: agentReport.records.filter(row => canReadOrderSource(row.channel, additional)) };
+    }
     return { message: '', agentReport };
   } catch (error) {
     return { message: failure(error) };

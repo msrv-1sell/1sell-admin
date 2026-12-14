@@ -58,6 +58,7 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
   });
   const actions = await load('../src/app/actions.ts', {
     './core': core,
+    './order-channels': orderChannels,
     './catalog-media': await load('../src/app/catalog-media.ts', {}),
     './agent-panel-data': agentPanelData,
     './appearance-data': await load('../src/app/appearance-data.ts', {}),
@@ -66,7 +67,9 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     'next/cache': { revalidatePath() {} },
     'next/navigation': { redirect(path) { throw new Error(`redirect ${path}`); } },
   });
-  const download = await load('../src/app/shops/[tenant]/export/route.ts', { '../../../core': core });
+  const download = await load('../src/app/shops/[tenant]/export/route.ts', {
+    '../../../core': core, '../../../order-channels': orderChannels,
+  });
   const prefix = '/api/v1/seller/shops';
   const shop = { tenant_id: 'a', name: 'A', role: 'owner' };
 
@@ -602,6 +605,8 @@ test('seller order detail renders refunds from each authorized Core response', a
     'react/jsx-runtime': jsxRuntime,
     'next/link': { __esModule: true, default: ({ href, children }) => createElement('a', { href }, children) },
     '../../../core': core,
+    '../../../order-channels': orderChannels,
+    '../../../integrations/local-registry': { orderChannelNames: async () => ({}) },
     '../../../sync-detail-data': syncDetailData,
     '../../../actions': { changeShop() {} },
     '../../../action-form': { ActionForm: ({ submit }) => createElement('button', null, submit) },
@@ -652,7 +657,7 @@ test('seller order detail renders refunds from each authorized Core response', a
   assert.match(wrongShop, /Запись не найдена/);
   assert.doesNotMatch(wrongShop, /a-order|250,25|100,10/);
   const otherOrder = await render('b', 'b-order');
-  assert.match(otherOrder, /Заказ b-order/);
+  assert.match(otherOrder, /<h1>Заказ <span class="order-number">b-order<\/span><\/h1>/);
   assert.doesNotMatch(otherOrder, /a-order|250,25|100,10/);
   assert.deepEqual(fields(otherOrder), paidFields);
 });

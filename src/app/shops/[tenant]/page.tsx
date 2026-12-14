@@ -3,12 +3,15 @@ import { ActionForm } from '../../action-form';
 import { AiUsagePanel, type AiUsage } from '../../ai-usage-panel';
 import { SellerAgentPanel } from '../../seller-agent-panel';
 import { canManageSyncRetries } from '../../agent-panel-data';
+import { integrationOperation } from '../../integrations/registry';
+import { orderChannelNames } from '../../integrations/local-registry';
+import { additionalOrderReadChannels, canReadOrderSource, externalOrderAmount, orderReadFilter, orderSourceLabel } from '../../order-channels';
 import { SyncReport, type SyncData } from '../../sync-report';
 import { SyncDetailSearch } from '../../sync-detail-search';
 import { parseSyncFilters, selectSyncDetail, syncDetailOperations, syncFilterNames, type SyncDetail, type SyncSearchParams } from '../../sync-detail-data';
 import { changeShop, logout, requestProInvoice } from '../../actions';
 import {
-  catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannel, orderChannels, ordersQuery,
+  catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannels, ordersQuery,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
 } from '../../core';
 
@@ -17,7 +20,7 @@ type Product = {
   primary_category_path: string | null; min_price: string | null;
 };
 type CatalogCategory = { value: string; title: string; path: string | null };
-type Order = { id: string; status: string; total: string | number | null; channel: string | null; created_at: string };
+type Order = { id: string; status: string; total: string | number | null; currency?: string | null; channel: string | null; created_at: string };
 type Staff = { user_id: number; email: string; revoked_at: string | null };
 type HostingPeriodStatus = 'unpaid' | 'scheduled' | 'active' | 'expired';
 type HostingInvoice = {
@@ -61,20 +64,23 @@ export default async function ShopPage({ params, searchParams }: {
 }) {
   const { tenant } = await params;
   const query = await searchParams;
-  const shopFilters = shopPageFilters(query);
-  const { channel, q: search, category, min_price: minPrice, max_price: maxPrice } = shopFilters;
-  const catalogPage = new URLSearchParams({ limit: String(pageSize + 1), offset: shopFilters.catalog });
+  const baseFilters = shopPageFilters(query);
+  const { q: search, category, min_price: minPrice, max_price: maxPrice } = baseFilters;
+  const catalogPage = new URLSearchParams({ limit: String(pageSize + 1), offset: baseFilters.catalog });
   for (const name of catalogFilterNames) {
-    if (shopFilters[name]) catalogPage.set(name, shopFilters[name]);
+    if (baseFilters[name]) catalogPage.set(name, baseFilters[name]);
   }
-  const filtered = catalogFilterNames.some(name => Boolean(shopFilters[name]));
-  const orderPage = ordersQuery(pageSize, offset(query.orders), channel);
+  const filtered = catalogFilterNames.some(name => Boolean(baseFilters[name]));
   const syncSearchRequested = syncFilterNames.some(name => query[name] !== undefined);
   const syncFilters = syncSearchRequested ? parseSyncFilters(query) : undefined;
 
   async function loadShop() {
     const token = await sellerToken();
     const shop = await checkAccess(tenant, token);
+    if (shop.tenant_id !== tenant) throw new CoreError(403);
+    const additional = additionalOrderReadChannels(shop);
+    const channel = orderReadFilter(query.channel, additional);
+    const orderPage = ordersQuery(pageSize, offset(query.orders), channel ?? '');
     const allowed = (operation: string) => shop.operations.includes(operation);
     const canReadSyncDetails = syncDetailOperations.every(allowed);
     async function read<T>(operation: string, path: string) {
@@ -98,23 +104,33 @@ export default async function ShopPage({ params, searchParams }: {
         return { error: failure(error) };
       }
     }
-    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail] = await Promise.all([
+    async function readOrders(): Promise<{ data?: Order[]; error?: string } | undefined> {
+      if (!allowed('orders.read')) return undefined;
+      if (channel === null) return { error: 'Канал заказов недоступен. Выберите другой канал или сбросьте фильтр.' };
+      const result = await read<Order[]>('orders.read', `/orders?${orderPage}`);
+      return result?.data ? { data: result.data.filter(order => canReadOrderSource(order.channel, additional)) } : result;
+    }
+    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names] = await Promise.all([
       read<Product[]>('catalog.read', `/catalog?${catalogPage}`),
       read<CatalogCategory[]>('catalog.read', '/catalog/categories'),
-      read<Order[]>('orders.read', `/orders?${orderPage}`),
+      readOrders(),
       read<SyncData>('integrations.manage', '/synchronizations'),
       read<Staff[]>('staff.manage', '/staff'),
       read<string[]>('domains.manage', '/domains'),
       read<Hosting>('billing.manage', '/hosting'),
       read<PublishedSaleTerms>('sale.manage', '/sale-terms'),
       readSyncDetail(),
+      orderChannelNames(additional),
     ]);
-    return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail };
+    return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
+      additional, channel, orderPage, names };
   }
 
   const result = await loadShop().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
-  const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail } = result;
+  const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
+    additional, channel, orderPage, names } = result;
+  const shopFilters = { ...baseFilters, channel: channel ?? '!' };
   const settings = sale?.data?.settings;
   const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
 
@@ -135,11 +151,15 @@ export default async function ShopPage({ params, searchParams }: {
   const uploadPhoto = changeShop.bind(null, tenant, 'photo');
   return (
     <main>
-      <nav><Link href="/">Мои магазины</Link><form action={logout}><button>Выйти</button></form></nav>
+      <nav>
+        <Link href="/">Мои магазины</Link>
+        {allowed(integrationOperation) && <Link href={`${shopHref(tenant)}/integrations`} prefetch={false}>Интеграции</Link>}
+        <form action={logout}><button>Выйти</button></form>
+      </nav>
       <h1>{shop.name}</h1>
       <p>{shop.role === 'owner' ? 'Владелец' : 'Сотрудник'} · {shop.tenant_id}</p>
       {allowed('appearance.read') && <p><Link href={`${shopHref(tenant)}/appearance`}>Оформление витрины</Link></p>}
-      <SellerAgentPanel tenant={tenant} manageRetries={shop.tenant_id === tenant && canManageSyncRetries(shop)} />
+      <SellerAgentPanel tenant={tenant} manageRetries={canManageSyncRetries(shop)} orderNames={names} />
       {(orders || sync || canReadPaymentDiscrepancies) && <nav aria-label="Работа с заказами">
         {orders && <Link href="#orders">Заказы</Link>}
         {sync && <Link href="#marketplace-imports">Синхронизации</Link>}
@@ -186,7 +206,7 @@ export default async function ShopPage({ params, searchParams }: {
         <h2 id="shop-catalog-title">Каталог</h2>
         <form key={catalogPage.toString()} action={`${shopHref(tenant)}#catalog`} method="get" className="order-filter">
           <input type="hidden" name="orders" value={offset(query.orders)} />
-          <input type="hidden" name="channel" value={channel} />
+          <input type="hidden" name="channel" value={shopFilters.channel} />
           <label>Название, внешний ID или SKU <input type="search" name="q" maxLength={128} defaultValue={search} /></label>
           <label>Категория <select name="category" aria-label="Категория" defaultValue={category}>
             <option value="">Все категории</option>
@@ -202,7 +222,7 @@ export default async function ShopPage({ params, searchParams }: {
           <label>Цена до, ₽ <input name="max_price" inputMode="decimal" maxLength={13} pattern={'[0-9]{1,10}([.,][0-9]{1,2})?'}
             defaultValue={maxPrice} /></label>
           <button>Найти товары</button>
-          {filtered && <Link href={`${shopHref(tenant)}?${new URLSearchParams({ orders: shopFilters.orders, channel })}#catalog`}>Сбросить</Link>}
+          {filtered && <Link href={`${shopHref(tenant)}?${new URLSearchParams({ orders: shopFilters.orders, channel: shopFilters.channel })}#catalog`}>Сбросить</Link>}
         </form>
         {categories?.error && <p role="alert">Категории временно недоступны.</p>}
         {products.error && <p role="alert">{products.error}</p>}
@@ -258,19 +278,28 @@ export default async function ShopPage({ params, searchParams }: {
         <form action={`${shopHref(tenant)}#orders`} method="get" className="order-filter">
           <input type="hidden" name="catalog" value={offset(query.catalog)} />
           {catalogFilterNames.map(name => <input key={name} type="hidden" name={name} value={shopFilters[name]} />)}
-          <label>Канал заказов <select name="channel" defaultValue={channel}>
+          <label>Канал заказов <select name="channel" defaultValue={channel ?? '!'}>
             <option value="">Все каналы</option>
+            {channel === null && <option value="!" disabled>Недоступный канал</option>}
             {Object.entries(orderChannels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+            {additional.map(value => <option key={value} value={value}>{orderSourceLabel(value, names)}</option>)}
           </select></label>
           <button>Показать</button>
+          {channel !== '' && <Link prefetch={false}
+            href={`${shopHref(tenant)}?${new URLSearchParams({ ...shopFilters, orders: '0', channel: '' })}#orders`}>
+            Сбросить фильтр каналов
+          </Link>}
         </form>
         {orders.error && <p role="alert">{orders.error}</p>}
         {orders.data?.length === 0 && <p>{channel ? 'Заказов в этом канале пока нет.' : 'На этой странице нет заказов.'}</p>}
         {orders.data?.map(order => {
-          const next = nextFulfillment(order.status, order.channel);
+          const external = order.channel !== null && additional.includes(order.channel);
+          const next = external ? null : nextFulfillment(order.status, order.channel);
+          const total = external ? externalOrderAmount(order.total, order.currency)
+            : order.total == null ? '—' : rubles.format(Number(order.total));
           return <details key={order.id}>
-            <summary>{order.id} · {orderStatusLabel(order.status)} · {order.total == null ? '—' : rubles.format(Number(order.total))}</summary>
-            <p>{order.channel ? (orderChannels[orderChannel(order.channel)] ?? order.channel) : 'Канал неизвестен'} · <time dateTime={order.created_at}>{hostingDate.format(new Date(order.created_at))} UTC</time></p>
+            <summary>{order.id} · {orderStatusLabel(order.status)} · {total}</summary>
+            <p>{orderSourceLabel(order.channel, names)} · <time dateTime={order.created_at}>{hostingDate.format(new Date(order.created_at))} UTC</time></p>
             <p><Link href={`${shopHref(tenant)}/order?${new URLSearchParams({ ...shopFilters, id: order.id })}`}>Открыть заказ</Link></p>
             {allowed('orders.write') && next && <ActionForm
               action={changeShop.bind(null, tenant, 'fulfillment')}
@@ -282,7 +311,7 @@ export default async function ShopPage({ params, searchParams }: {
           </details>;
         })}
         {pagination('orders', orders.data?.length === pageSize)}
-        {allowed('data.export') && <a href={`${shopHref(tenant)}/export?${orderPage}&include_items=true`}>
+        {allowed('data.export') && channel !== null && <a href={`${shopHref(tenant)}/export?${orderPage}&include_items=true`}>
           Скачать заказы этой страницы с составом в JSON
         </a>}
       </section>}

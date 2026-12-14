@@ -1,7 +1,7 @@
 {
-  "version": "0.1.37",
+  "version": "0.1.39",
   "sha256": {
-    "http/core.openapi.yaml": "3471aa16a84ad5d7c4d7cf89c6e33b8925bb58faf58349f6dad6741e4beceb48",
+    "http/core.openapi.yaml": "3024ef05befd50e601d71f3f1e3c35a606fbcc3b4325574f9eb2ef428761d981",
     "schemas/dto/attribute_definition.yaml": "4ce7b08b73d416447cb171d0913a7e2c43d72f88ff24a029fe7dab86efda96a7",
     "schemas/dto/batch_result.yaml": "f990fd3ccc2e1192f526bff5920e3c8b690c66146b4da4297c214ea5998923b6",
     "schemas/dto/cart.yaml": "c3595698ca8af5c265ae4a60685d824b2c2a272b04ceb05f4356edaca6af0e68",

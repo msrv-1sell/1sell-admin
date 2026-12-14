@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start -p 4000",
     "lint": "tsc --noEmit",
-    "test": "node --test"
+    "test": "node --test",
+    "registry:import": "node scripts/import-integration-registry.mjs"
   },
   "dependencies": {
     "next": "16.5.0",

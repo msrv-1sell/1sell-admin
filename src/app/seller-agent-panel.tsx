@@ -9,7 +9,9 @@ import { SyncRetryPanel } from './sync-retry-panel';
 
 const date = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 
-export async function SellerAgentPanel({ tenant, manageRetries }: { tenant: string; manageRetries: boolean }) {
+export async function SellerAgentPanel({ tenant, manageRetries, orderNames }: {
+  tenant: string; manageRetries: boolean; orderNames: Record<string, string>;
+}) {
   const base = `${shopApi(tenant)}/assistant`;
   const token = await sellerToken();
   const [settings, grants] = await Promise.all([
@@ -31,7 +33,8 @@ export async function SellerAgentPanel({ tenant, manageRetries }: { tenant: stri
         </ActionForm>
       </details>}
       {settings.available.some(isAgentReadBlock) &&
-        <AgentReportForm key={`${tenant}:${settings.can_ask}:${settings.available.join(',')}`} tenant={tenant} settings={settings} />}
+        <AgentReportForm key={JSON.stringify([tenant, settings.can_ask, settings.available, orderNames])}
+          tenant={tenant} settings={settings} orderNames={orderNames} />}
       {journal && <SyncRetryPanel key={JSON.stringify([tenant, Array.isArray(grants) ? grants.length : null, journal])}
         tenant={tenant} initial={journal} />}
       {!settings.available.length && <p>Владелец магазина может включить блоки в разделе «Доступ ИИ».</p>}

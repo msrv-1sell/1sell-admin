@@ -18,6 +18,7 @@ export async function withLocalBrowser(stub, run) {
     await once(stub, 'listening');
     app = spawn(process.execPath, [join(repo, 'node_modules/next/dist/bin/next'), 'dev', isolatedApp,
       '--webpack', '--hostname', '127.0.0.1', '--port', '0'], {
+      cwd: isolatedApp,
       env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', CORE_BASE_URL: 'http://127.0.0.1:' + stub.address().port },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -38,8 +39,8 @@ export async function withLocalBrowser(stub, run) {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     const signIn = value => context.addCookies([{ name: '1sell-access', value, url: base, httpOnly: true }]);
-    const open = path => page.goto(base + path, { waitUntil: 'networkidle' });
-    await run({ page, signIn, open });
+    const open = path => page.goto(base + path, { waitUntil: 'networkidle', timeout: 45_000 });
+    await run({ page, signIn, open, appDirectory: isolatedApp });
   } finally {
     await browser?.close();
     if (app?.pid && app.exitCode === null && app.signalCode === null) {

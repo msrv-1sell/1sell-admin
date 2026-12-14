@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import { ActionForm } from '../../../action-form';
 import { changeShop } from '../../../actions';
+import { orderChannelNames } from '../../../integrations/local-registry';
+import { additionalOrderReadChannels, canReadOrderSource, orderReadFilter, orderSourceLabel } from '../../../order-channels';
 import { marketplaceChannels, syncDetailOperations, validSyncId } from '../../../sync-detail-data';
 import {
-  checkAccess, core, CoreError, failure, nextFulfillment, orderChannel, orderChannels,
+  checkAccess, core, CoreError, failure, nextFulfillment,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
 } from '../../../core';
 
@@ -18,12 +20,19 @@ type SellerOrderDetail = {
   refund_summary?: { currency: string; refunded_amount: string; pending_amount: string } | null;
   guest_email: string | null;
   guest_phone: string | null;
-  shipping: { method: 'delivery' | 'pickup' | null; address: string | null; fee: string | null } | null;
+  shipping: {
+    method: 'delivery' | 'pickup' | 'carrier' | null;
+    address: string | { display: string } | null;
+    fee: string | null;
+    provider?: 'cdek';
+    pickup_point_code?: string;
+  } | null;
   items: { offer_id: string; sku: string | null; title: string | null; qty: string; price: string | null }[];
 };
 
 const dates = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 const quantity = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+const deliveryRubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
 const paymentLabels: Record<string, string> = {
   pending: 'Ожидает оплаты', requires_action: 'Нужно подтверждение', succeeded: 'Оплачен',
   cancelled: 'Отменён', failed: 'Не прошёл', refunded: 'Возвращён',
@@ -56,37 +65,54 @@ export default async function OrderPage({ params, searchParams }: {
 }) {
   const { tenant } = await params;
   const query = await searchParams;
-  const filters = new URLSearchParams(shopPageFilters(query));
-  const back = <Link href={`${shopHref(tenant)}?${filters}#orders`}>К заказам</Link>;
+  const back = (additional: readonly string[] = []) => {
+    const channel = orderReadFilter(query.channel, additional);
+    const filters = new URLSearchParams({ ...shopPageFilters(query), channel: channel ?? '!' });
+    return <Link href={`${shopHref(tenant)}?${filters}#orders`}>К заказам</Link>;
+  };
 
   async function loadOrder() {
     if (typeof query.id !== 'string' || !query.id || query.id.length > 64) throw new CoreError(400);
     const token = await sellerToken();
     const shop = await checkAccess(tenant, token, 'orders.read');
+    if (shop.tenant_id !== tenant) throw new CoreError(403);
+    const additional = additionalOrderReadChannels(shop);
     const order = await core<SellerOrderDetail>(`${shopApi(tenant)}/orders/detail?${new URLSearchParams({ order_id: query.id })}`, { token });
-    return { shop, order };
+    if (!canReadOrderSource(order.channel, additional)) throw new CoreError(403);
+    const external = order.channel !== null && additional.includes(order.channel);
+    return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {} };
   }
 
   const result = await loadOrder().catch((error: unknown) => ({ error: failure(error) }));
-  if ('error' in result) return <main><nav>{back}</nav><p role="alert">{result.error}</p></main>;
-  const { shop, order } = result;
+  if ('error' in result) return <main><nav>{back()}</nav><p role="alert">{result.error}</p></main>;
+  const { shop, order, additional, external, names } = result;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
   const money = new Intl.NumberFormat('ru-RU', currency
     ? { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }
     : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const price = (amount: string | null) => amount === null ? '—' : money.format(Number(amount));
-  const next = nextFulfillment(order.status, order.channel);
+  const items = order.items.map(item => ({
+    title: item.title ?? item.offer_id,
+    sku: item.sku ?? item.offer_id,
+    quantity: quantity.format(Number(item.qty)),
+    price: price(item.price),
+  }));
+  const { shipping } = order;
+  const carrier = shipping?.method === 'carrier';
+  const cdek = carrier && shipping?.provider === 'cdek';
+  const address = typeof shipping?.address === 'string' ? shipping.address : shipping?.address?.display;
+  const next = external ? null : nextFulfillment(order.status, order.channel);
   const canFulfill = next && shop.operations.includes('orders.write') &&
     order.id !== '.' && order.id !== '..' && !/[/\\]/.test(order.id);
   const syncLink = order.channel && marketplaceChannels.includes(order.channel) &&
     validSyncId('order_id', order.id) && syncDetailOperations.every(operation => shop.operations.includes(operation))
-    ? `${shopHref(tenant)}?${new URLSearchParams({ ...shopPageFilters(query), order_id: order.id,
+    ? `${shopHref(tenant)}?${new URLSearchParams({ ...shopPageFilters(query), channel: orderReadFilter(query.channel, additional) ?? '!', order_id: order.id,
       sync_channel: order.channel })}#marketplace-imports` : null;
 
   return <main className="order-detail">
-    <nav>{back}</nav>
-    <h1>Заказ {order.id}</h1>
-    <p>{shop.name} · {order.channel ? (orderChannels[orderChannel(order.channel)] ?? order.channel) : 'Канал неизвестен'}</p>
+    <nav>{back(additional)}</nav>
+    <h1>Заказ <span className="order-number">{order.id}</span></h1>
+    <p>{shop.name} · {orderSourceLabel(order.channel, names)}</p>
     {syncLink && <p><Link href={syncLink} prefetch={false}>Детали сверки заказа</Link></p>}
     <section>
       <h2>Состояние заказа</h2>
@@ -111,26 +137,39 @@ export default async function OrderPage({ params, searchParams }: {
     </section>
     <section>
       <h2 id="order-items">Состав заказа</h2>
-      {order.items.length === 0 ? <p>Позиции заказа отсутствуют.</p> : (
-        <div className="table-scroll" role="region" aria-labelledby="order-items" tabIndex={0}>
+      {items.length === 0 ? <p>Позиции заказа отсутствуют.</p> : <>
+        <div className="table-scroll order-items-table" role="region" aria-labelledby="order-items" tabIndex={0}>
           <table aria-labelledby="order-items">
             <thead><tr><th scope="col">Товар</th><th scope="col">SKU</th>
               <th scope="col">Количество</th><th scope="col">Цена за единицу</th></tr></thead>
-            <tbody>{order.items.map((item, index) => (
-              <tr key={index}><th scope="row">{item.title ?? item.offer_id}</th>
-                <td>{item.sku ?? item.offer_id}</td><td>{quantity.format(Number(item.qty))}</td>
-                <td>{price(item.price)}</td></tr>
+            <tbody>{items.map((item, index) => (
+              <tr key={index}><th scope="row">{item.title}</th>
+                <td>{item.sku}</td><td>{item.quantity}</td><td>{item.price}</td></tr>
             ))}</tbody>
           </table>
         </div>
-      )}
+        <ul className="order-items-list" role="list" aria-labelledby="order-items">
+          {items.map((item, index) => <li key={index}>
+            <h3>{item.title}</h3>
+            <dl>
+              <dt>SKU</dt><dd>{item.sku}</dd>
+              <dt>Количество</dt><dd>{item.quantity}</dd>
+              <dt>Цена за единицу</dt><dd>{item.price}</dd>
+            </dl>
+          </li>)}
+        </ul>
+      </>}
     </section>
-    {(order.shipping || order.guest_email || order.guest_phone) && <section>
-      <h2>Получение заказа</h2>
+    {(shipping || order.guest_email || order.guest_phone) && <section aria-labelledby="order-receipt">
+      <h2 id="order-receipt">Получение заказа</h2>
       <dl>
-        {order.shipping?.method && <><dt>Способ</dt><dd>{order.shipping.method === 'pickup' ? 'Самовывоз' : 'Доставка'}</dd></>}
-        {order.shipping?.address && <><dt>Адрес</dt><dd>{order.shipping.address}</dd></>}
-        {order.shipping?.fee != null && <><dt>Стоимость доставки</dt><dd>{price(order.shipping.fee)}</dd></>}
+        {shipping?.method && <><dt>Способ</dt><dd>{shipping.method === 'pickup' ? 'Самовывоз'
+          : carrier ? 'Доставка перевозчиком' : 'Доставка'}</dd></>}
+        {cdek && <><dt>Перевозчик</dt><dd>СДЭК · тестовый профиль</dd></>}
+        {address && <><dt>{carrier ? 'Адрес пункта выдачи' : 'Адрес'}</dt><dd>{address}</dd></>}
+        {carrier && shipping?.pickup_point_code && <><dt>Код пункта выдачи</dt><dd>{shipping.pickup_point_code}</dd></>}
+        {shipping?.fee != null && <><dt>Стоимость доставки</dt>
+          <dd>{cdek ? deliveryRubles.format(Number(shipping.fee)) : price(shipping.fee)}</dd></>}
         {order.guest_email && <><dt>Почта</dt><dd>{order.guest_email}</dd></>}
         {order.guest_phone && <><dt>Телефон</dt><dd>{order.guest_phone}</dd></>}
       </dl>
