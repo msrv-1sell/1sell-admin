@@ -1,0 +1,123 @@
+import type { AppearanceLocale } from './storefront-catalog';
+
+const ru = {
+  title: 'Оформление витрины', back: 'К магазину', assistant: 'Доступ ИИ',
+  gallery: 'Каталог витрин', galleryIntro: 'Посмотрите, как шаблоны выглядят с оформлением вашего магазина.',
+  search: 'Поиск по названию или автору', format: 'Тип витрины', distribution: 'Условия', country: 'Страна',
+  language: 'Язык интерфейса', allKinds: 'Все типы', allDistributions: 'Все условия', allCountries: 'Все страны',
+  global: 'Все страны', clearFilters: 'Сбросить фильтры', noMatches: 'По этим фильтрам ничего не найдено.',
+  empty: 'В каталоге пока нет витрин.',
+  old: 'Эта версия Core ещё не поддерживает каталог. Настройки оформления доступны ниже.',
+  unavailable: 'Каталог временно недоступен. Настройки оформления доступны ниже.',
+  unsupported: 'Версия каталога не поддерживается. Настройки оформления доступны ниже.',
+  denied: 'Нет доступа к каталогу витрин.',
+  publisher: 'Автор', version: 'Версия', license: 'Лицензия', compatibility: 'Совместимость',
+  countries: 'Страны', languages: 'Языки',
+  kinds: { template: 'Шаблон', standalone: 'Отдельное приложение' },
+  distributions: { builtin: 'Встроенный', community: 'Сообщество', commercial: 'Коммерческий' },
+  layouts: { standard: 'Стандартная компоновка', editorial: 'Редакционная компоновка' },
+  availability: {
+    available: 'Доступен бесплатно',
+    standalone: 'Только для ознакомления. Это отдельное приложение.',
+    commercial: 'Только для ознакомления. Коммерческий шаблон пока недоступен для подключения.',
+    incompatible: 'Только для ознакомления. Эта версия оформления несовместима.',
+  },
+  current: 'В черновике', published: 'Опубликован', selected: 'Выбран', preview: 'Предпросмотр',
+  choose: 'Выбрать для черновика', close: 'Закрыть предпросмотр', previewTitle: 'Предпросмотр шаблона',
+  standalonePreview: 'Предпросмотр отдельного приложения в кабинете недоступен.',
+  unavailableSelection: 'Сохранённая версия шаблона недоступна. Выберите другой шаблон, чтобы продолжить.',
+  pendingSelection: 'Шаблон выбран. Тему и цвет можно изменить перед сохранением черновика.',
+  readOnly: 'Для изменения черновика нужен доступ к редактированию оформления.',
+  settings: 'Настройки оформления', save: 'Сохранить черновик',
+  theme: 'Тема', classic: 'Классическая', soft: 'Мягкая', accent: 'Акцентный цвет',
+  brand: 'Название магазина', headline: 'Заголовок на главной', description: 'Описание на главной',
+  menu: 'Меню витрины', menuHint: 'Заполните подпись, чтобы добавить ссылку.',
+  navigation: { home: 'Главная', catalog: 'Каталог', account: 'Личный кабинет' },
+  removeLogo: 'Убрать логотип', removeCover: 'Убрать обложку', logo: 'Логотип', cover: 'Обложка',
+  uploadLogo: 'Загрузить логотип', uploadCover: 'Загрузить обложку',
+  suggest: 'Предложение помощника', suggestSave: 'Сохранить предложение в черновик', suggestLabel: 'Что изменить',
+  suggestExample: 'Например, сделай фон мягче и предложи короткий заголовок',
+  draftPreview: 'Предпросмотр черновика', currentPreview: 'Предпросмотр текущего оформления',
+  previewSize: 'Ширина предпросмотра', desktop: 'Компьютер', mobile: 'Телефон',
+  storefrontPreview: 'Предпросмотр витрины', sampleCatalog: 'Схема каталога',
+  publishing: 'Публикация', publishedInUse: 'На витрине действует опубликованная версия.',
+  defaultInUse: 'На витрине действует стандартное оформление.', publish: 'Опубликовать черновик',
+  confirmPublish: 'Я проверил эту версию в предпросмотре', restore: 'Вернуть оформление',
+  restoreButton: 'Восстановить оформление', versionToRestore: 'Какую версию вернуть',
+  selectVersion: 'Выберите версию', defaultVersion: 'Стандартное оформление', confirmRestore: 'Заменить текущее оформление витрины',
+  saved: 'Черновик сохранён.', uploaded: 'Изображение добавлено в черновик.',
+  suggested: 'Помощник обновил черновик. Проверьте предпросмотр.',
+  applied: 'Оформление опубликовано.', restored: 'Оформление восстановлено.',
+  conflict: 'Версия оформления уже изменилась. Обновите страницу и проверьте черновик.',
+  invalid: 'Проверьте настройки и выберите доступный шаблон.',
+  signedOut: 'Войдите снова.', forbidden: 'Доступ запрещён.', notFound: 'Магазин не найден.',
+  serviceError: 'Сервис временно недоступен.', imageTooLarge: 'Загрузите фото размером до 900 КБ.',
+};
+
+const en: typeof ru = {
+  title: 'Storefront appearance', back: 'Back to shop', assistant: 'AI access',
+  gallery: 'Storefront catalog', galleryIntro: 'See how templates look with your shop’s branding.',
+  search: 'Search by name or publisher', format: 'Storefront type', distribution: 'Availability terms', country: 'Country',
+  language: 'Interface language', allKinds: 'All types', allDistributions: 'All terms', allCountries: 'All countries',
+  global: 'All countries', clearFilters: 'Clear filters', noMatches: 'No storefronts match these filters.',
+  empty: 'There are no storefronts in the catalog yet.',
+  old: 'This Core version does not support the catalog yet. Appearance settings are available below.',
+  unavailable: 'The catalog is temporarily unavailable. Appearance settings are available below.',
+  unsupported: 'This catalog version is unsupported. Appearance settings are available below.',
+  denied: 'You do not have access to the storefront catalog.',
+  publisher: 'Publisher', version: 'Version', license: 'License', compatibility: 'Compatibility',
+  countries: 'Countries', languages: 'Languages',
+  kinds: { template: 'Template', standalone: 'Standalone app' },
+  distributions: { builtin: 'Built in', community: 'Community', commercial: 'Commercial' },
+  layouts: { standard: 'Standard layout', editorial: 'Editorial layout' },
+  availability: {
+    available: 'Free to use',
+    standalone: 'Browse only. This is a standalone app.',
+    commercial: 'Browse only. This commercial template is not yet available to activate.',
+    incompatible: 'Browse only. This appearance version is incompatible.',
+  },
+  current: 'In draft', published: 'Published', selected: 'Selected', preview: 'Preview',
+  choose: 'Choose for draft', close: 'Close preview', previewTitle: 'Template preview',
+  standalonePreview: 'Standalone apps cannot be previewed in the cabinet.',
+  unavailableSelection: 'The saved template version is unavailable. Choose another template to continue.',
+  pendingSelection: 'Template selected. You can edit the theme and accent before saving the draft.',
+  readOnly: 'You need appearance editing access to change the draft.',
+  settings: 'Appearance settings', save: 'Save draft',
+  theme: 'Theme', classic: 'Classic', soft: 'Soft', accent: 'Accent color',
+  brand: 'Shop name', headline: 'Homepage headline', description: 'Homepage description',
+  menu: 'Storefront menu', menuHint: 'Enter a label to add a link.',
+  navigation: { home: 'Home', catalog: 'Catalog', account: 'Account' },
+  removeLogo: 'Remove logo', removeCover: 'Remove cover', logo: 'Logo', cover: 'Cover',
+  uploadLogo: 'Upload logo', uploadCover: 'Upload cover',
+  suggest: 'Assistant suggestion', suggestSave: 'Save suggestion to draft', suggestLabel: 'What should change?',
+  suggestExample: 'For example, soften the background and suggest a short headline',
+  draftPreview: 'Draft preview', currentPreview: 'Current appearance preview',
+  previewSize: 'Preview width', desktop: 'Desktop', mobile: 'Phone',
+  storefrontPreview: 'Storefront preview', sampleCatalog: 'Catalog layout sample',
+  publishing: 'Publishing', publishedInUse: 'The storefront is using the published version.',
+  defaultInUse: 'The storefront is using the default appearance.', publish: 'Publish draft',
+  confirmPublish: 'I reviewed this version in the preview', restore: 'Restore appearance',
+  restoreButton: 'Restore appearance', versionToRestore: 'Version to restore',
+  selectVersion: 'Select a version', defaultVersion: 'Default appearance', confirmRestore: 'Replace the current storefront appearance',
+  saved: 'Draft saved.', uploaded: 'Image added to the draft.',
+  suggested: 'The assistant updated the draft. Check the preview.',
+  applied: 'Appearance published.', restored: 'Appearance restored.',
+  conflict: 'The appearance version has changed. Reload the page and review the draft.',
+  invalid: 'Check the settings and choose an available template.',
+  signedOut: 'Sign in again.', forbidden: 'Access denied.', notFound: 'Shop not found.',
+  serviceError: 'The service is temporarily unavailable.', imageTooLarge: 'Upload an image up to 900 KB.',
+};
+
+export const appearanceCopy: Record<AppearanceLocale, typeof ru> = { ru, en };
+
+export function appearanceError(copy: typeof ru, status?: number) {
+  switch (status) {
+    case 400: case 422: return copy.invalid;
+    case 401: return copy.signedOut;
+    case 403: return copy.forbidden;
+    case 404: return copy.notFound;
+    case 409: return copy.conflict;
+    case 413: return copy.imageTooLarge;
+    default: return copy.serviceError;
+  }
+}

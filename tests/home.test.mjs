@@ -62,6 +62,8 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     './catalog-media': await load('../src/app/catalog-media.ts', {}),
     './agent-panel-data': agentPanelData,
     './appearance-data': await load('../src/app/appearance-data.ts', {}),
+    './appearance-copy': await load('../src/app/appearance-copy.ts', {}),
+    './storefront-catalog': await load('../src/app/storefront-catalog.ts', {}),
     './sync-detail-data': syncDetailData,
     'next/headers': headers,
     'next/cache': { revalidatePath() {} },

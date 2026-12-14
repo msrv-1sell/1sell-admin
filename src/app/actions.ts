@@ -7,7 +7,9 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { CATALOG_UPLOAD_LIMITS } from './catalog-media';
 import { agentBlocks, canManageSyncRetries, isAgentReadBlock, type AgentReport } from './agent-panel-data';
+import { appearanceCopy, appearanceError } from './appearance-copy';
 import { navigationTargets, type NavigationTarget } from './appearance-data';
+import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
 import { accessCookie, checkAccess, core, CoreError, failure, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
 
@@ -101,7 +103,8 @@ export async function requestAgentReport(tenant: string, _: FormResult, data: Fo
 }
 
 export async function changeAppearance(tenant: string, operation: 'draft' | 'image' | 'suggest' | 'publish' | 'restore',
-    _: FormResult, data: FormData): Promise<FormResult> {
+    locale: AppearanceLocale, _: FormResult, data: FormData): Promise<FormResult> {
+  const copy = appearanceCopy[locale] ?? appearanceCopy.ru;
   function optional(name: string, max: number) {
     const raw = data.get(name);
     if (raw === null) return null;
@@ -116,6 +119,10 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
     const publishedVersion = optional('published_version', 36);
     let message: string;
     if (operation === 'draft') {
+      const id = data.get('storefront_id');
+      const version = data.get('storefront_version');
+      const selection = storefrontSelection(id, version);
+      if ((id !== null || version !== null) && !selection) throw new CoreError(400);
       const navigation = (Object.keys(navigationTargets) as NavigationTarget[]).flatMap(target => {
         const label = optional(`navigation_${target}`, 32);
         return label ? [{ target, label }] : [];
@@ -126,10 +133,10 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
           theme: field(data, 'theme', 7), accent: field(data, 'accent', 7),
           brand: optional('brand', 100), headline: optional('headline', 100), description: optional('description', 320),
           logo_url: data.has('remove_logo') ? null : optional('logo_url', 1024),
-          cover_url: data.has('remove_cover') ? null : optional('cover_url', 1024), navigation,
+          cover_url: data.has('remove_cover') ? null : optional('cover_url', 1024), navigation, ...selection,
         },
       } });
-      message = 'Черновик сохранён.';
+      message = copy.saved;
     } else if (operation === 'image') {
       const photo = data.get('photo');
       if (!(photo instanceof File) || !photo.size) throw new CoreError(400);
@@ -139,11 +146,11 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
       body.set('photo', photo);
       if (draftVersion) body.set('expected_draft_version', draftVersion);
       await core(`${base}/draft/image`, { method: 'POST', token, body });
-      message = 'Изображение добавлено в черновик.';
+      message = copy.uploaded;
     } else if (operation === 'suggest') {
       await core(`${shop}/assistant/appearance-draft`, { method: 'POST', token, timeout: 27000,
         body: { expected_draft_version: draftVersion, text: field(data, 'description_for_ai', 240) } });
-      message = 'Помощник обновил черновик. Проверьте предпросмотр.';
+      message = copy.suggested;
     } else {
       if (!data.has('confirmed')) throw new CoreError(400);
       const body = operation === 'publish'
@@ -151,15 +158,12 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
         : { target_version: data.get('target_version') === 'default' ? null : field(data, 'target_version', 36),
           expected_published_version: publishedVersion, confirmed: true };
       await core(`${base}/${operation}`, { method: 'POST', token, body });
-      message = operation === 'publish' ? 'Оформление опубликовано.' : 'Оформление восстановлено.';
+      message = operation === 'publish' ? copy.applied : copy.restored;
     }
     revalidatePath(`${shopHref(tenant)}/appearance`);
     return { message };
   } catch (error) {
-    if (error instanceof CoreError && error.status === 409) {
-      return { message: 'Версия оформления уже изменилась. Обновите страницу и проверьте черновик.' };
-    }
-    return { message: failure(error) };
+    return { message: appearanceError(copy, error instanceof CoreError ? error.status : undefined) };
   }
 }
 

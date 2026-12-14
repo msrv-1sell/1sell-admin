@@ -1,6 +1,9 @@
 export const navigationTargets = { home: 'Главная', catalog: 'Каталог', account: 'Личный кабинет' };
 export type NavigationTarget = keyof typeof navigationTargets;
 
+export type StorefrontLayout = 'standard' | 'editorial';
+export type StorefrontSelection = { storefront_id: string; storefront_version: string };
+
 export type Appearance = {
   theme: 'classic' | 'soft';
   accent: string;
@@ -10,6 +13,8 @@ export type Appearance = {
   logo_url: string | null;
   cover_url: string | null;
   navigation: { target: NavigationTarget; label: string }[];
+  storefront_id?: string | null;
+  storefront_version?: string | null;
 };
 
 export const defaultAppearance: Appearance = {

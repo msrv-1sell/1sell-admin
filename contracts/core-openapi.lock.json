@@ -1,7 +1,8 @@
 {
-  "version": "0.1.41",
+  "version": "0.1.42",
   "sha256": {
-    "http/core.openapi.yaml": "db79ee6340dbfb7fde74db9a6fe32796ccdc88d64512b766f169f04c21d693a5",
+    "http/core.openapi.yaml": "0e4f1646927748c80d5ef1e33640b40461866505f1c635e4b9cd641c30bfa670",
+    "schemas/dto/appearance.yaml": "c044b42946f1493f301a0867ad6d0301039af2ff846f5a2bb149415a9ba9486d",
     "schemas/dto/attribute_definition.yaml": "4ce7b08b73d416447cb171d0913a7e2c43d72f88ff24a029fe7dab86efda96a7",
     "schemas/dto/batch_result.yaml": "f990fd3ccc2e1192f526bff5920e3c8b690c66146b4da4297c214ea5998923b6",
     "schemas/dto/cart.yaml": "c3595698ca8af5c265ae4a60685d824b2c2a272b04ceb05f4356edaca6af0e68",
@@ -24,6 +25,7 @@
     "schemas/dto/review.yaml": "66be6d09c9671b0ec5777f9bbdd2c39447f4e64b40d0cc3d36f71355b0ad79e1",
     "schemas/dto/reviews_summary.yaml": "8930ae0eb4b965a274ebc3236f35205b7b21a0f5e67409af4b94fde08b7a7c61",
     "schemas/dto/specifications.yaml": "e9cfedfcb6ca31225f2496e5e83c3c0edfb03bbae9daca2dbac06385d6f97a4d",
-    "schemas/dto/stock.yaml": "8b40d3113c67abf711349b4e86ea6d13b16ef0df4f497530e883d55dee6a1df4"
+    "schemas/dto/stock.yaml": "8b40d3113c67abf711349b4e86ea6d13b16ef0df4f497530e883d55dee6a1df4",
+    "schemas/dto/storefront-catalog.yaml": "0d464ecad1d8c715d0bfd367c9e686089b3f0ed576c22672025ca0eff5e54ab9"
   }
 }
