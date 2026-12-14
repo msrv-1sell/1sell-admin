@@ -76,17 +76,19 @@ export function failure(error: unknown) {
   return (error instanceof CoreError && messages[error.status]) || 'Сервис временно недоступен.';
 }
 
-export async function core<T>(
+type CoreOptions = { method?: string; body?: object; token?: string; timeout?: number };
+
+export async function coreResponse(
   path: string,
-  { method = 'GET', body, token, timeout = 10000 }: { method?: string; body?: object; token?: string; timeout?: number } = {},
-): Promise<T> {
+  { method = 'GET', body, token, timeout = 10000 }: CoreOptions = {},
+): Promise<Response> {
   const base = process.env.CORE_BASE_URL;
   if (!base) throw new CoreError(503);
   const headers = new Headers({ Accept: 'application/json', 'Accept-Language': 'ru' });
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const multipart = body instanceof FormData;
   if (body && !multipart) headers.set('Content-Type', 'application/json');
-  const response = await fetch(`${base.replace(/\/$/, '')}/api/v1${path}`, {
+  return fetch(`${base.replace(/\/$/, '')}/api/v1${path}`, {
     method,
     headers,
     body: multipart ? body : body && JSON.stringify(body),
@@ -94,6 +96,10 @@ export async function core<T>(
     redirect: 'error',
     signal: AbortSignal.timeout(timeout),
   });
+}
+
+export async function core<T>(path: string, options?: CoreOptions): Promise<T> {
+  const response = await coreResponse(path, options);
   if (!response.ok) throw new CoreError(response.status);
   return response.status === 204 ? undefined as T : await response.json() as T;
 }

@@ -2,12 +2,14 @@ import Link from 'next/link';
 import { ActionForm } from '../../../action-form';
 import { changeShop } from '../../../actions';
 import { orderChannelNames } from '../../../integrations/local-registry';
+import { readShipment } from '../../../integrations/cdek-shipment-server';
 import { additionalOrderReadChannels, canReadOrderSource, orderReadFilter, orderSourceLabel } from '../../../order-channels';
 import { marketplaceChannels, syncDetailOperations, validSyncId } from '../../../sync-detail-data';
 import {
   checkAccess, core, CoreError, failure, nextFulfillment,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
 } from '../../../core';
+import { ShipmentPanel } from './shipment-panel';
 
 type SellerOrderDetail = {
   id: string;
@@ -25,7 +27,7 @@ type SellerOrderDetail = {
     address: string | { display: string } | null;
     fee: string | null;
     provider?: 'cdek';
-    pickup_point_code?: string;
+    pickup_point_code?: string | null;
   } | null;
   items: { offer_id: string; sku: string | null; title: string | null; qty: string; price: string | null }[];
 };
@@ -33,6 +35,7 @@ type SellerOrderDetail = {
 const dates = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 const quantity = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 const deliveryRubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
+const shippingMethods = { pickup: 'Самовывоз', delivery: 'Доставка', carrier: 'Доставка перевозчиком' };
 const paymentLabels: Record<string, string> = {
   pending: 'Ожидает оплаты', requires_action: 'Нужно подтверждение', succeeded: 'Оплачен',
   cancelled: 'Отменён', failed: 'Не прошёл', refunded: 'Возвращён',
@@ -80,12 +83,14 @@ export default async function OrderPage({ params, searchParams }: {
     const order = await core<SellerOrderDetail>(`${shopApi(tenant)}/orders/detail?${new URLSearchParams({ order_id: query.id })}`, { token });
     if (!canReadOrderSource(order.channel, additional)) throw new CoreError(403);
     const external = order.channel !== null && additional.includes(order.channel);
-    return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {} };
+    const shipment = order.channel === 'web' && order.shipping?.method === 'carrier' && order.shipping.provider === 'cdek'
+      ? await readShipment(tenant, order.id, token).catch(() => null) : null;
+    return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {}, shipment };
   }
 
   const result = await loadOrder().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><nav>{back()}</nav><p role="alert">{result.error}</p></main>;
-  const { shop, order, additional, external, names } = result;
+  const { shop, order, additional, external, names, shipment } = result;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
   const money = new Intl.NumberFormat('ru-RU', currency
     ? { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }
@@ -100,7 +105,12 @@ export default async function OrderPage({ params, searchParams }: {
   const { shipping } = order;
   const carrier = shipping?.method === 'carrier';
   const cdek = carrier && shipping?.provider === 'cdek';
-  const address = typeof shipping?.address === 'string' ? shipping.address : shipping?.address?.display;
+  const pickupPoint = cdek ? shipping.pickup_point_code : null;
+  // Seller detail identifies a CDEK courier delivery by the absence of a pickup point code.
+  const courier = cdek && !pickupPoint;
+  const deliveryMethod = courier ? 'Курьерская доставка СДЭК · тестовый профиль'
+    : pickupPoint ? 'Доставка в пункт выдачи' : shipping?.method && shippingMethods[shipping.method];
+  const address = courier ? null : typeof shipping?.address === 'string' ? shipping.address : shipping?.address?.display;
   const next = external ? null : nextFulfillment(order.status, order.channel);
   const canFulfill = next && shop.operations.includes('orders.write') &&
     order.id !== '.' && order.id !== '..' && !/[/\\]/.test(order.id);
@@ -163,16 +173,20 @@ export default async function OrderPage({ params, searchParams }: {
     {(shipping || order.guest_email || order.guest_phone) && <section aria-labelledby="order-receipt">
       <h2 id="order-receipt">Получение заказа</h2>
       <dl>
-        {shipping?.method && <><dt>Способ</dt><dd>{shipping.method === 'pickup' ? 'Самовывоз'
-          : carrier ? 'Доставка перевозчиком' : 'Доставка'}</dd></>}
-        {cdek && <><dt>Перевозчик</dt><dd>СДЭК · тестовый профиль</dd></>}
-        {address && <><dt>{carrier ? 'Адрес пункта выдачи' : 'Адрес'}</dt><dd>{address}</dd></>}
-        {carrier && shipping?.pickup_point_code && <><dt>Код пункта выдачи</dt><dd>{shipping.pickup_point_code}</dd></>}
+        {deliveryMethod && <><dt>Способ получения</dt><dd>{deliveryMethod}</dd></>}
+        {cdek && !courier && <><dt>Перевозчик</dt><dd>СДЭК · тестовый профиль</dd></>}
+        {address && <><dt>{pickupPoint ? 'Адрес пункта выдачи' : 'Адрес'}</dt><dd>{address}</dd></>}
+        {pickupPoint && <><dt>Код пункта выдачи</dt><dd>{pickupPoint}</dd></>}
         {shipping?.fee != null && <><dt>Стоимость доставки</dt>
           <dd>{cdek ? deliveryRubles.format(Number(shipping.fee)) : price(shipping.fee)}</dd></>}
         {order.guest_email && <><dt>Почта</dt><dd>{order.guest_email}</dd></>}
         {order.guest_phone && <><dt>Телефон</dt><dd>{order.guest_phone}</dd></>}
       </dl>
     </section>}
+    {shipment && <ShipmentPanel key={tenant + '/' + order.id} initial={shipment}
+      endpoint={`${shopHref(tenant)}/order/shipment?${new URLSearchParams({ order_id: order.id })}`}
+      canWrite={shop.operations.includes('orders.write')}
+      canCreate={['paid', 'packed'].includes(order.status) && order.payment_status === 'succeeded' &&
+        ![order.refund_summary?.refunded_amount, order.refund_summary?.pending_amount].some(value => Number(value) > 0)} />}
   </main>;
 }

@@ -15,6 +15,9 @@ const carrierItems = [
 ];
 const carrier = { method: 'carrier', address: { display: 'Тестовый пункт, 15' }, fee: '260.25',
   provider: 'cdek', pickup_point_code: 'TEST-POINT-15' };
+const courier = { method: 'carrier', address: { display: 'Курьерская доставка' }, fee: '345.50',
+  provider: 'cdek', pickup_point_code: null };
+const unexpectedCourierAddress = 'Синтетический домашний адрес, который надо скрыть';
 const stub = createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const match = /^\/api\/v1\/seller\/shops\/(a|b)(\/.*)$/.exec(url.pathname);
@@ -51,6 +54,10 @@ const stub = createServer((req, res) => {
     if (tenant !== 'a') return send(404, {});
     const id = url.searchParams.get('order_id');
     if (id === paid.id) return send(200, { ...paid, shipping: carrier, items: carrierItems });
+    if (id === 'carrier-door') return send(200, { ...paid, id, shipping: courier });
+    if (id === 'carrier-door-unexpected-address') return send(200, { ...paid, id, shipping: {
+      ...courier, address: { display: unexpectedCourierAddress }, pickup_point_code: undefined,
+    } });
     if (id === 'old-pickup') return send(200, { ...paid, id, shipping: { method: 'pickup', address: 'Старый пункт', fee: '0.00' } });
     if (id === 'old-delivery') return send(200, { ...paid, id, shipping: { method: 'delivery', address: 'Старый адрес', fee: '80.50' } });
   }
@@ -138,6 +145,19 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     await capture('carrier-order-' + width);
   }
 
+  for (const [width, height] of [[1200, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await open('/shops/a/order?id=carrier-door');
+    const text = await delivery.innerText();
+    assert.match(text, /Способ получения\s+Курьерская доставка СДЭК · тестовый профиль[\s\S]*345,50\s*₽/);
+    assert.doesNotMatch(text, /ПВЗ|пункт[а ]+выдачи|^Адрес$/im);
+    await withoutOverflow();
+    await capture('carrier-door-' + width);
+  }
+  await open('/shops/a/order?id=carrier-door-unexpected-address');
+  assert.match(await delivery.innerText(), /Курьерская доставка СДЭК/);
+  assert.doesNotMatch(await page.content(), /Синтетический домашний адрес/);
+
   for (const [id, method, address] of [
     ['old-pickup', 'Самовывоз', 'Старый пункт'],
     ['old-delivery', 'Доставка', 'Старый адрес'],
@@ -186,7 +206,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.ok(requests.some(req => req.path === '/access' && req.operation === 'integrations.manage'));
   assert.ok(requests.some(req => req.path === '/checkout-providers'));
   assert.ok(requests.every(req => req.method === 'GET' &&
-    ['/access', '/checkout-providers', '/checkout-providers/yookassa', '/checkout-providers/cdek', '/orders/detail'].includes(req.path)));
+    ['/access', '/checkout-providers', '/checkout-providers/yookassa', '/checkout-providers/cdek', '/orders/detail', '/orders/shipment'].includes(req.path)));
   assert.deepEqual(externalRequests, []);
   assert.deepEqual(javascriptErrors, []);
   console.log('Chromium: test profiles, carrier order at 320/390/1200, RU/EN, isolation, legacy Core and forged card passed');

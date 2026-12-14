@@ -607,9 +607,11 @@ test('seller order detail renders refunds from each authorized Core response', a
     '../../../core': core,
     '../../../order-channels': orderChannels,
     '../../../integrations/local-registry': { orderChannelNames: async () => ({}) },
+    '../../../integrations/cdek-shipment-server': { readShipment: async () => null },
     '../../../sync-detail-data': syncDetailData,
     '../../../actions': { changeShop() {} },
     '../../../action-form': { ActionForm: ({ submit }) => createElement('button', null, submit) },
+    './shipment-panel': { ShipmentPanel: () => null },
   });
   const render = async (tenant = 'a', id = 'a-order') => renderToStaticMarkup(await OrderPage({
     params: Promise.resolve({ tenant }), searchParams: Promise.resolve({ id }),

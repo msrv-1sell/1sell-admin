@@ -119,6 +119,9 @@ export function CdekFields({ settings, copy, endpoint, canReadCatalog, editable 
   const [cities, setCities] = useState((settings?.cities ?? [{ code: undefined, name: '' }])
     .map((city, key) => ({ ...city, key })));
   const nextCity = useRef(cities.length);
+  const [dispatch, setDispatch] = useState(Boolean(settings?.shipment_point || settings?.origin_address));
+  const [tariff, setTariff] = useState(settings?.tariff_code ?? 136);
+  const warehouse = tariff === 136 || tariff === 137;
   const [packages, setPackages] = useState<{ id: string; sku?: string; size?: PackageSize }[]>(
     Object.entries(settings?.packages ?? {}).map(([id, size]) => ({ id, size })),
   );
@@ -139,9 +142,24 @@ export function CdekFields({ settings, copy, endpoint, canReadCatalog, editable 
     <div className="profile-fields">
       <label>{copy.origin}<input name="origin_city_code" type="number" min={1} max={positiveIntMax} required
         defaultValue={settings?.origin_city_code} /></label>
-      <label>{copy.tariff}<select name="tariff_code" defaultValue={settings?.tariff_code ?? '136'}>
-        <option value="136">{copy.tariffs[136]}</option><option value="138">{copy.tariffs[138]}</option>
+      <label>{copy.shipmentMode}<select name="shipment_mode" value={dispatch ? 'dispatch' : 'quote'} onChange={event => {
+        const enabled = event.currentTarget.value === 'dispatch';
+        setDispatch(enabled);
+        if (!enabled) setTariff(warehouse ? 136 : 138);
+      }}>
+        <option value="quote">{copy.quoteOnly}</option><option value="dispatch">{copy.dispatch}</option>
       </select></label>
+      <label>{copy.tariff}<select name="tariff_code" value={tariff} onChange={event => {
+        const code = Number(event.currentTarget.value);
+        if (code === 136 || code === 137 || code === 138 || code === 139) setTariff(code);
+      }}>
+        {(dispatch ? [136, 137, 138, 139] as const : [136, 138] as const).map(code =>
+          <option value={code} key={code}>{copy.tariffs[code]}</option>)}
+      </select></label>
+      {dispatch && (warehouse ? <label>{copy.shipmentPoint}<input name="shipment_point" required maxLength={64}
+        pattern="[A-Za-z0-9_\-]{1,64}" defaultValue={settings?.shipment_point} /></label>
+        : <label>{copy.originAddress}<input name="origin_address" required maxLength={255}
+          defaultValue={settings?.origin_address} /></label>)}
     </div>
     <fieldset className="profile-group">
       <legend>{copy.cities}</legend>
@@ -203,8 +221,11 @@ export function settingsFromForm(provider: 'yookassa' | 'cdek', data: FormData) 
   const codes = data.getAll('city_code');
   const offers = data.getAll('offer_id');
   const dimensions = packageFields.map(key => [key, data.getAll(key)] as const);
+  const tariff = number('tariff_code');
+  const location = tariff === 136 || tariff === 137 ? 'shipment_point' : 'origin_address';
   return {
-    origin_city_code: number('origin_city_code'), tariff_code: number('tariff_code'),
+    origin_city_code: number('origin_city_code'), tariff_code: tariff,
+    ...(data.get('shipment_mode') === 'dispatch' ? { [location]: data.get(location) } : {}),
     cities: cities.map((name, index) => ({ name, code: Number(codes[index]) })),
     packages: Object.fromEntries(offers.map((offer, index) => [offer,
       Object.fromEntries(dimensions.map(([key, values]) => [key, Number(values[index])])),

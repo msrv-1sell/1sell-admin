@@ -2,6 +2,7 @@ import { core, CoreError, offset, shopApi } from '../../../../../../core';
 import { isCheckoutProvider } from '../../../../../../integrations/checkout-providers';
 import { projectProfileCheck, projectProviderProfile, readProfileChange } from '../../../../../../integrations/provider-profile';
 import { integrationSession, providerProfilePath, readProviderProfile } from '../../../../../../integrations/provider-profile-server';
+import { requireSellerJsonOrigin } from '../../../../../../integrations/seller-json-origin';
 
 type Context = { params: Promise<{ tenant: string; provider: string }> };
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -62,17 +63,6 @@ export async function GET(request: Request, context: Context) {
   }
 }
 
-function requireSameOrigin(request: Request) {
-  const origin = request.headers.get('origin');
-  if (!origin || request.headers.get('x-requested-with') !== 'seller-cabinet' ||
-      request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') throw new CoreError(403);
-  const target = URL.parse(origin);
-  if (!target || target.origin !== origin || target.host !== request.headers.get('host') ||
-      (target.protocol !== 'https:' && (target.protocol !== 'http:' || process.env.NODE_ENV === 'production'))) {
-    throw new CoreError(403);
-  }
-}
-
 async function readJson(request: Request): Promise<unknown> {
   if (!request.body) throw new CoreError(422);
   if (Number(request.headers.get('content-length')) > sizeLimit) throw new CoreError(413);
@@ -99,7 +89,7 @@ async function readJson(request: Request): Promise<unknown> {
 
 export async function POST(request: Request, context: Context) {
   try {
-    requireSameOrigin(request);
+    requireSellerJsonOrigin(request);
     const { tenant, provider, token } = await guard(context);
     const current = await readProviderProfile(tenant, provider, token);
     if (!current.can_manage) throw new CoreError(403);

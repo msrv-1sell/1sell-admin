@@ -14,7 +14,9 @@ export type PackageSize = Record<typeof packageFields[number], number>;
 export type ShippingCity = { code: number; name: string };
 export type CdekSettings = {
   origin_city_code: number;
-  tariff_code: 136 | 138;
+  tariff_code: 136 | 137 | 138 | 139;
+  shipment_point?: string;
+  origin_address?: string;
   cities: ShippingCity[];
   packages: Record<string, PackageSize>;
 };
@@ -70,8 +72,15 @@ function yooSettings(value: unknown): YooSettings | undefined {
 
 function cdekSettings(value: unknown): CdekSettings | undefined {
   if (!record(value) || !positiveInt(value.origin_city_code) ||
-      (value.tariff_code !== 136 && value.tariff_code !== 138) ||
+      (value.tariff_code !== 136 && value.tariff_code !== 137 && value.tariff_code !== 138 && value.tariff_code !== 139) ||
       !Array.isArray(value.cities) || !value.cities.length || value.cities.length > profileLimits.cities || !record(value.packages)) return;
+  const { tariff_code, shipment_point, origin_address } = value;
+  const warehouse = tariff_code === 136 || tariff_code === 137;
+  const hasPoint = shipment_point != null;
+  const hasAddress = origin_address != null;
+  if ((hasPoint && (!warehouse || typeof shipment_point !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(shipment_point))) ||
+      (hasAddress && (warehouse || !label(origin_address, 255))) ||
+      (tariff_code === 137 && !hasPoint) || (tariff_code === 139 && !hasAddress)) return;
   const cities: ShippingCity[] = [];
   const seen = new Set<number>();
   for (const city of value.cities) {
@@ -87,7 +96,10 @@ function cdekSettings(value: unknown): CdekSettings | undefined {
     packages.push([offerId, { weight, length, width, height }]);
   }
   if (!packages.length || packages.length > profileLimits.packages) return;
-  return { origin_city_code: value.origin_city_code, tariff_code: value.tariff_code, cities, packages: Object.fromEntries(packages) };
+  return { origin_city_code: value.origin_city_code, tariff_code, cities, packages: Object.fromEntries(packages),
+    ...(typeof shipment_point === 'string' ? { shipment_point } : {}),
+    ...(typeof origin_address === 'string' ? { origin_address: origin_address.trim() } : {}),
+  };
 }
 
 export function projectProviderProfile(provider: CheckoutProvider, response: unknown): ProviderProfile | undefined {
