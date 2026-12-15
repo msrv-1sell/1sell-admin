@@ -20,15 +20,22 @@ The application defaults to Russian. The Integrations catalog, supported checkou
 
 ## Start locally
 
-You need Git, Node.js 24 and npm for the dashboard. The commands below use a POSIX shell. For a fresh Core instance, use Docker with the Compose plugin. If you already have a compatible local Core, skip its startup commands. Keep the development services and the Core operator panel on a trusted local network. See the [Core repository](https://github.com/msrv-tech/1sell-core) for server configuration.
+You need Git, Node.js 24 and npm for the dashboard. The commands below use a POSIX shell. For a fresh Core instance, use Docker with the Compose plugin. If you already have a compatible local Core, skip its startup commands. Keep the development services and the Core operator panel on a trusted local network. See the [Core setup guide](https://github.com/msrv-tech/1sell-core#run-locally) for server configuration.
 
 ```sh
 git clone https://github.com/msrv-tech/1sell-core.git
 cd 1sell-core
 cp .env.example .env
-docker compose up -d --build
-docker compose exec app alembic upgrade head
+docker compose up -d --build app
+docker compose exec -T app alembic upgrade head
+curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://localhost:8000/readyz
 curl --fail http://localhost:8000/healthz
+```
+
+When testing background jobs, start the worker and scheduler after the migration.
+
+```sh
+docker compose up -d --build celery-worker celery-beat
 ```
 
 Open another terminal in the parent directory where you cloned Core.
