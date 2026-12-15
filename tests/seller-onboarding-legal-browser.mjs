@@ -10,7 +10,8 @@ const documents = Object.fromEntries(['offer', 'processing', 'tariffs', 'privacy
 const version = 'TEST-A';
 const manifest = { version, sha256: 'a'.repeat(64), slug: 'fixture-shop', hostname: 'fixture-shop.stores.example.invalid',
   party: 'Синтетическая организация', documents };
-const shop = { tenant_id: 'a', name: 'Тестовый магазин', role: 'owner', operations: ['catalog.read', 'catalog.write', 'billing.manage'] };
+const shop = { tenant_id: 'a', name: 'Тестовый магазин', role: 'owner',
+  operations: ['catalog.read', 'catalog.write', 'billing.manage', 'staff.manage', 'orders.read', 'data.export'] };
 const published = { approved: true, version, ...documents };
 const calls = [];
 let revision = manifest;
@@ -24,12 +25,17 @@ let boundCode;
 let stores = 0;
 const restoredCode = '012345';
 const authEndpoint = path => path.startsWith('/auth/');
+const contact = 'https://operator.example.invalid/appeal';
+let restrictionStatus = 200;
+let restrictionActive = true;
 delete process.env.INTEGRATION_ACCESS_MODE;
+delete process.env.SELLER_LEGAL_CONTACT_URL;
 process.env.SAAS_LEGAL_MODE = scenario === 'pilot' ? 'pilot' : scenario === 'unknown' ? 'unexpected' : 'required';
 if (scenario === 'invalid') process.env.SELLER_LEGAL_NOTICES = JSON.stringify({ ...published, version: 'ru-2026-12-15.2' });
 else if (scenario === 'unknown') process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
-else if (scenario === 'required') process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
+else if (scenario === 'required' || scenario === 'operator') process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
 else delete process.env.SELLER_LEGAL_NOTICES;
+if (scenario === 'operator') process.env.SELLER_LEGAL_CONTACT_URL = contact;
 
 const stub = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://127.0.0.1').pathname.replace(/^\/api\/v1/, '');
@@ -79,6 +85,13 @@ const stub = createServer(async (req, res) => {
   }
   if (path === '/seller/shops/a/access') return token ? reply(200, owner ? shop : { ...shop, role: 'staff' }) : reply(401, {});
   if (path === '/seller/shops/b/access') return reply(403, {});
+  if (path === '/seller/shops/a/legal/restriction') {
+    if (!owner) return reply(403, {});
+    return reply(restrictionStatus, restrictionActive ?
+      { restricted: true, scope: 'store', reason: 'content_review', decided_at: '2026-12-15T00:00:00Z',
+        review_at: '2026-12-16T01:00:00Z', claimant: 'HIDDEN_CLAIMANT' } :
+      { restricted: false, scope: null, reason: null, decided_at: null, review_at: null });
+  }
   if (path === '/seller/shops/a/catalog/detail') return reply(200, { external_id: 'sku', title: 'Тестовый товар',
     description_md: null, specifications: { version: 'a'.repeat(64), values: {}, manual: {} },
     gallery: { version: 'b'.repeat(64), items: [] }, variants: [], next_offset: null });
@@ -88,6 +101,8 @@ const stub = createServer(async (req, res) => {
     invoices: [{ plan: 'pro', external_number: 'HISTORY-FIXTURE', amount_kopecks: '269000', period_start: '2026-01-01T00:00:00Z',
       period_end: '2026-02-01T00:00:00Z', period_status: 'expired' }],
     ai_pack_offers: [{ code: 'ai-500k', tokens: '500000', amount_kopecks: '29000' }],
+    ai_pack_invoices: [{ id: '60d86c87-7509-4bb5-b00f-fab31bc5655f', code: 'ai-500k', tokens: '500000',
+      amount_kopecks: '29000', external_number: 'PACK-HISTORY-FIXTURE', status: 'paid', paid_at: '2026-12-15T00:00:00Z' }],
   });
   if (path.endsWith('/catalog') || path.endsWith('/catalog/categories')) return reply(200, []);
   return reply(404, {});
@@ -130,6 +145,54 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
 
   await signIn('owner-a');
   await open('/');
+  if (scenario === 'operator') {
+    let operatorRequests = 0;
+    await page.route(contact, route => {
+      operatorRequests++;
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<h1>Тестовый канал оператора</h1>' });
+    });
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open('/shops/a');
+      await attach('Действует ограничение магазина');
+      await attach('Проверка материалов магазина');
+      assert.equal(await page.locator('#seller-service-rights time').count(), 2);
+      assert.equal(await page.getByRole('link', { name: 'Открыть доступную выгрузку заказов' }).getAttribute('href'), '#orders');
+      const link = page.getByRole('link', { name: 'свяжитесь с оператором по закрытому каналу' });
+      assert.equal(await link.getAttribute('href'), contact);
+      assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+      await link.hover();
+      assert.equal(operatorRequests, 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.doesNotMatch(await body.innerText(), /HIDDEN_CLAIMANT/);
+      const hosting = page.locator('#hosting');
+      await hosting.getByText('Новые счета недоступны', { exact: false }).waitFor();
+      assert.ok(await hosting.getByText('HISTORY-FIXTURE', { exact: true }).count());
+      assert.ok(await hosting.getByText('PACK-HISTORY-FIXTURE', { exact: true }).count());
+      assert.equal(await hosting.getByRole('button', { name: /выставить счёт|выставить счёт за пакет/i }).count(), 0);
+      await screenshot('legal-restriction-billing-' + width);
+    }
+    restrictionStatus = 404;
+    await open('/shops/a');
+    await attach('Не удалось загрузить сведения об ограничениях.', false);
+    assert.doesNotMatch(await body.innerText(), /Действует ограничение магазина|действующего ограничения нет/);
+    restrictionStatus = 200;
+    restrictionActive = false;
+    await open('/shops/a');
+    await attach('По данным сервиса действующего ограничения нет.');
+    const reads = calls.filter(call => call.path.endsWith('/legal/restriction')).length;
+    await signIn('staff-a');
+    await open('/shops/a');
+    assert.equal(calls.filter(call => call.path.endsWith('/legal/restriction')).length, reads);
+    assert.doesNotMatch(await body.innerText(), /Действует ограничение магазина|действующего ограничения нет/);
+    await open('/shops/b');
+    await invite.waitFor();
+    assert.equal(await page.locator('#seller-service-rights').count(), 0);
+    assert.equal(operatorRequests, 0);
+    assert.ok(!calls.some(call => call.method === 'POST' && call.path.includes('/hosting/')));
+    console.log('Chromium 390/1440: Core restriction, unknown on error, explicit release, authorized export, private contact and invoice history');
+    return;
+  }
   if (scenario === 'pilot') {
     await submit('Получить код для создания магазина');
     await attach('Запрос принят.', false);

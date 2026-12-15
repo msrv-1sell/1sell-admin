@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ActionForm } from './action-form';
+import { paidInvoicesUnavailable } from './seller-onboarding-legal-data';
 import { requestProInvoice } from './actions';
 import { AiUsagePanel } from './ai-usage-panel';
 import { AiPackInvoiceForm } from './ai-pack-invoice-form';
@@ -103,8 +104,8 @@ function PlanComparison({ current }: { current: string }) {
   </section>;
 }
 
-function SubscriptionOffers({ tenant, monthly, annual, invoices, canIssue }: {
-  tenant: string; monthly: ProQuote | null; annual: ProQuote | null; invoices?: HostingInvoice[]; canIssue: boolean;
+function SubscriptionOffers({ tenant, monthly, annual, invoices, canIssue, billingBlocked }: {
+  tenant: string; monthly: ProQuote | null; annual: ProQuote | null; invoices?: HostingInvoice[]; canIssue: boolean; billingBlocked: boolean;
 }) {
   const saving = annualSavings(monthly, annual);
   const offers = [
@@ -121,7 +122,7 @@ function SubscriptionOffers({ tenant, monthly, annual, invoices, canIssue }: {
       ? <>Счёт <a href="#hosting-invoices">{pending.external_number}</a> на <Amount value={pending.amount_kopecks} /> ожидает оплаты.</>
       : !haveOffers && scheduled
         ? <>Оплаченный период Pro начнётся <UtcTime value={scheduled.period_start} /> UTC.</>
-        : !haveOffers ? 'Пока нет доступного предложения Pro.' : null}</p>
+        : !haveOffers && !billingBlocked ? 'Пока нет доступного предложения Pro.' : null}</p>
     {haveOffers && <>
       <div className="hosting-cards">
         {offers.map(({ term, quote, submit, saving }) => quote && <article className="hosting-card hosting-offer" key={term}>
@@ -176,8 +177,8 @@ function AiPackInvoices({ invoices }: { invoices: AiPackInvoice[] }) {
   </>;
 }
 
-function AiPacks({ tenant, data, canIssue }: { tenant: string; data: Hosting; canIssue: boolean }) {
-  const offers = data.ai_pack_offers?.filter(isAiPackOffer) ?? [];
+function AiPacks({ tenant, data, canIssue, billingBlocked }: { tenant: string; data: Hosting; canIssue: boolean; billingBlocked: boolean }) {
+  const offers = billingBlocked ? [] : data.ai_pack_offers?.filter(isAiPackOffer) ?? [];
   return <section className="hosting-block" aria-labelledby="hosting-ai-packs">
     <h3 id="hosting-ai-packs">Пакеты ИИ</h3>
     {offers.length ? <>
@@ -218,12 +219,13 @@ function HostingInvoices({ invoices }: { invoices: HostingInvoice[] }) {
   </section>;
 }
 
-export function HostingPanel({ tenant, hosting, canIssue }: {
-  tenant: string; hosting: { data?: Hosting; error?: string }; canIssue: boolean;
+export function HostingPanel({ tenant, hosting, canIssue, billingBlocked = false }: {
+  tenant: string; hosting: { data?: Hosting; error?: string }; canIssue: boolean; billingBlocked?: boolean;
 }) {
   const { data } = hosting;
   return <section id="hosting" className="hosting-panel" aria-labelledby="hosting-title">
     <h2 id="hosting-title">Тариф SaaS</h2>
+    {billingBlocked && <p role="status">{paidInvoicesUnavailable} Ранее выставленные счета остаются в истории.</p>}
     {hosting.error && <p role="alert">{hosting.error}</p>}
     {data && <>
       <div className="hosting-current">
@@ -237,10 +239,12 @@ export function HostingPanel({ tenant, hosting, canIssue }: {
       </dl>
       {data.assistant_budget && <IncludedAi budget={data.assistant_budget} details={data.assistant_details} />}
       <PlanComparison current={data.plan} />
-      <SubscriptionOffers tenant={tenant} monthly={usableProQuote(data.pro_quote)} annual={usableProQuote(data.pro_annual_quote)}
-        invoices={data.invoices} canIssue={canIssue} />
+      <SubscriptionOffers tenant={tenant} monthly={billingBlocked ? null : usableProQuote(data.pro_quote)}
+        annual={billingBlocked ? null : usableProQuote(data.pro_annual_quote)}
+        invoices={data.invoices} canIssue={canIssue} billingBlocked={billingBlocked} />
       {data.invoices && <HostingInvoices invoices={data.invoices} />}
-      {(data.ai_pack_offers || data.ai_pack_invoices || data.assistant_details) && <AiPacks tenant={tenant} data={data} canIssue={canIssue} />}
+      {(data.ai_pack_offers || data.ai_pack_invoices || data.assistant_details) &&
+        <AiPacks tenant={tenant} data={data} canIssue={canIssue} billingBlocked={billingBlocked} />}
       {data.ai_usage && <AiUsagePanel usage={data.ai_usage} />}
     </>}
   </section>;

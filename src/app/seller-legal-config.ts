@@ -9,7 +9,7 @@ type DocumentId = keyof typeof documentLabels;
 export type SellerLegalDocuments = Record<DocumentId, string>;
 const documentIds = Object.keys(documentLabels) as DocumentId[];
 
-function documentUrl(value: unknown) {
+export function sellerLegalHttpsUrl(value: unknown) {
   if (typeof value !== 'string' || /[\u0000-\u0020\u007f\\]/.test(value)) return;
   const authority = /^https:\/\/([^/?#]+)(?:[/?#]|$)/i.exec(value)?.[1];
   if (!authority || authority.includes('@')) return;
@@ -31,7 +31,7 @@ export function parseSellerLegalDocuments(value: unknown): SellerLegalDocuments 
   const record = value as Record<string, unknown>;
   const documents = {} as SellerLegalDocuments;
   for (const id of documentIds) {
-    const url = documentUrl(record[id]);
+    const url = sellerLegalHttpsUrl(record[id]);
     if (!url) return;
     documents[id] = url;
   }

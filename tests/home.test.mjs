@@ -397,6 +397,43 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     await assert.rejects(actions.createShop({}, transfer), /redirect \/shops\/a/);
     assert.deepEqual(JSON.parse(calls.at(-1)[2]), { name: 'test', slug: manifest.slug, code: '012345', legal: acceptance });
   });
+
+  await t.test('required billing rejects old invoice submissions before sending any creation request', async task => {
+    const old = process.env.SAAS_LEGAL_MODE;
+    task.after(() => {
+      if (old === undefined) delete process.env.SAAS_LEGAL_MODE;
+      else process.env.SAAS_LEGAL_MODE = old;
+    });
+    process.env.SAAS_LEGAL_MODE = 'required';
+    const tenant = 'a';
+    reply = path => {
+      assert.equal(path, `/api/v1/seller/shops/${tenant}/access?operation=billing.manage`);
+      return Response.json({ tenant_id: tenant, role: 'owner', operations: ['billing.manage'] });
+    };
+    const start = calls.length;
+    const quote = form({ amount_kopecks: '269000', period_start: '2027-01-31T12:30:00Z', period_end: '2027-02-28T12:30:00Z' });
+    assert.equal((await actions.requestProInvoice(tenant, {}, quote)).message, legalData.paidInvoicesUnavailable);
+    assert.deepEqual(await actions.requestAiPackInvoice(tenant, { code: 'ai-500k', tokens: '500000', amount_kopecks: '29000' },
+      'b79320d6-62cc-44e4-8e04-7939f7fe25b7'), { message: legalData.paidInvoicesUnavailable, issued: false });
+    assert.equal(calls.length, start + 2);
+    assert.ok(calls.slice(start).every(([method]) => method === 'GET'));
+  });
+});
+
+test('seller notices only show restriction facts returned by Core', async () => {
+  const config = await load('../src/app/seller-legal-config.ts', {});
+  const data = await load('../src/app/seller-onboarding-legal-data.ts', { './seller-legal-config': config });
+  const result = { restricted: true, scope: 'store', reason: 'policy_review',
+    decided_at: '2026-12-15T08:30:00+07:00', review_at: '2026-12-16T04:30:00Z', secret: 'private claimant' };
+  assert.deepEqual(data.projectSellerRestriction(result), {
+    kind: 'active', reason: 'Проверка соблюдения правил сервиса', decidedAt: result.decided_at, reviewAt: result.review_at,
+  });
+  assert.deepEqual(data.projectSellerRestriction({ restricted: false, scope: null, reason: null, decided_at: null, review_at: null }),
+    { kind: 'clear' });
+  for (const invalid of [undefined, {}, { restricted: false }, { ...result, scope: 'unknown' },
+    { ...result, reason: 'toString' }, { ...result, review_at: '2026-12-14T04:30:00Z' }, { ...result, decided_at: '2026-12-15' }]) {
+    assert.deepEqual(data.projectSellerRestriction(invalid), { kind: 'unknown' });
+  }
 });
 
 test('sync details accept one exact filter, marketplace channels and the documented limits', () => {

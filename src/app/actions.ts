@@ -14,7 +14,7 @@ import { storefrontSelection, type AppearanceLocale } from './storefront-catalog
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
 import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
 import { checkLegalOnboarding, sellerLegalPolicy } from './seller-onboarding-legal';
-import { hasSellerLegalConfirmations, legalChanged, legalUnavailable, readLegalSnapshot, sellerLegalAcceptance, sellerLegalError } from './seller-onboarding-legal-data';
+import { hasSellerLegalConfirmations, legalChanged, legalUnavailable, paidInvoicesUnavailable, readLegalSnapshot, sellerLegalAcceptance, sellerLegalError } from './seller-onboarding-legal-data';
 
 export type FormResult = {
   message: string;
@@ -327,6 +327,7 @@ async function billingOwner(tenant: string) {
 export async function requestProInvoice(tenant: string, _: FormResult, data: FormData): Promise<FormResult> {
   try {
     const token = await billingOwner(tenant);
+    if (sellerLegalPolicy().mode !== 'pilot') return { message: paidInvoicesUnavailable };
     const amount = field(data, 'amount_kopecks', 12);
     if (!positiveDecimal(amount)) throw new CoreError(400);
     await core(`${shopApi(tenant)}/hosting/invoices`, {
@@ -348,6 +349,7 @@ export async function requestProInvoice(tenant: string, _: FormResult, data: For
 export async function requestAiPackInvoice(tenant: string, offer: AiPackOffer, requestId: string): Promise<{ message: string; issued: boolean }> {
   try {
     const token = await billingOwner(tenant);
+    if (sellerLegalPolicy().mode !== 'pilot') return { message: paidInvoicesUnavailable, issued: false };
     if (!isAiPackOffer(offer) || typeof requestId !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) throw new CoreError(400);
     const invoice = await core<AiPackInvoice>(shopApi(tenant) + '/hosting/ai-pack-invoices', {

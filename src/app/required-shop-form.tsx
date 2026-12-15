@@ -53,7 +53,7 @@ export function RequiredShopForm({ manifest }: { manifest?: LegalManifest }) {
         <li key={id}><a href={href} target="_blank" rel="noopener noreferrer">{id === 'tariffs' ? 'Квоты по предложению Free' : label}</a></li>)}
     </ul>
     <p>Порядок ограничения ответственности описан в <a href={manifest.documents.offer} target="_blank"
-      rel="noopener noreferrer">оферте SaaS</a>. До подтверждения вы можете предложить оператору другие условия.</p>
+      rel="noopener noreferrer">оферте SaaS</a>. До подтверждения вы можете <a href="#seller-service-rights">предложить оператору другие условия</a>.</p>
     <p>Код подтверждает действие для этой редакции. При смене условий понадобится новый код.</p>
     <fieldset className="seller-onboarding-confirmations" disabled={busy}>
       <legend>Два подтверждения подключения</legend>

@@ -11,7 +11,8 @@ import { SyncReport, type SyncData } from '../../sync-report';
 import { SyncDetailSearch } from '../../sync-detail-search';
 import { parseSyncFilters, selectSyncDetail, syncDetailOperations, syncFilterNames, type SyncDetail, type SyncSearchParams } from '../../sync-detail-data';
 import { changeShop, logout } from '../../actions';
-import { readSellerOnboardingLegal } from '../../seller-onboarding-legal';
+import { readSellerOnboardingLegal, readSellerRestriction, sellerLegalPolicy } from '../../seller-onboarding-legal';
+import { SellerServiceRights } from '../../seller-service-rights';
 import {
   catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannels, ordersQuery,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
@@ -44,6 +45,7 @@ export default async function ShopPage({ params, searchParams }: {
   const { tenant } = await params;
   const query = await searchParams;
   const baseFilters = shopPageFilters(query);
+  const legalMode = sellerLegalPolicy().mode;
   const { q: search, category, min_price: minPrice, max_price: maxPrice } = baseFilters;
   const catalogPage = new URLSearchParams({ limit: String(pageSize + 1), offset: baseFilters.catalog });
   for (const name of catalogFilterNames) {
@@ -89,7 +91,7 @@ export default async function ShopPage({ params, searchParams }: {
       const result = await read<Order[]>('orders.read', `/orders?${orderPage}`);
       return result?.data ? { data: result.data.filter(order => canReadOrderSource(order.channel, additional)) } : result;
     }
-    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names, legal] = await Promise.all([
+    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names, legal, restriction] = await Promise.all([
       read<Product[]>('catalog.read', `/catalog?${catalogPage}`),
       read<CatalogCategory[]>('catalog.read', '/catalog/categories'),
       readOrders(),
@@ -101,15 +103,16 @@ export default async function ShopPage({ params, searchParams }: {
       readSyncDetail(),
       orderChannelNames(additional),
       shop.role === 'owner' ? readSellerOnboardingLegal(token) : undefined,
+      legalMode === 'required' && shop.role === 'owner' && allowed('staff.manage') ? readSellerRestriction(tenant, token) : undefined,
     ]);
     return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-      additional, channel, orderPage, names, hasLegalReceipt: legal?.receipt?.tenant_id === tenant };
+      additional, channel, orderPage, names, restriction, hasLegalReceipt: legal?.receipt?.tenant_id === tenant };
   }
 
   const result = await loadShop().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
   const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-    additional, channel, orderPage, names, hasLegalReceipt } = result;
+    additional, channel, orderPage, names, restriction, hasLegalReceipt } = result;
   const shopFilters = { ...baseFilters, channel: channel ?? '!' };
   const settings = sale?.data?.settings;
   const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
@@ -134,12 +137,15 @@ export default async function ShopPage({ params, searchParams }: {
       <nav>
         <Link href="/">Мои магазины</Link>
         {hasLegalReceipt && <Link href={shopHref(tenant) + '/legal-receipt'} prefetch={false}>Квитанция подключения</Link>}
+        {legalMode === 'required' && <Link href="#seller-service-rights">Обращение к оператору</Link>}
         {allowed(integrationOperation) && <Link href={`${shopHref(tenant)}/integrations`} prefetch={false}>Интеграции</Link>}
         {hosting && <Link href="#hosting">Тариф SaaS</Link>}
         <form action={logout}><button>Выйти</button></form>
       </nav>
       <h1>{shop.name}</h1>
       <p>{shop.role === 'owner' ? 'Владелец' : 'Сотрудник'} · {shop.tenant_id}</p>
+      {legalMode === 'required' && <SellerServiceRights restriction={restriction}
+        exportHref={orders && allowed('data.export') ? '#orders' : undefined} />}
       {allowed('appearance.read') && <p><Link href={`${shopHref(tenant)}/appearance`}>Оформление витрины</Link></p>}
       <SellerAgentPanel tenant={tenant} manageRetries={canManageSyncRetries(shop)} orderNames={names} />
       {(orders || sync || canReadPaymentDiscrepancies) && <nav aria-label="Работа с заказами">
@@ -339,7 +345,8 @@ export default async function ShopPage({ params, searchParams }: {
         </ActionForm>
       </section>}
 
-      {hosting && <HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'} />}
+      {hosting && <HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'}
+        billingBlocked={legalMode !== 'pilot'} />}
     </main>
   );
 }

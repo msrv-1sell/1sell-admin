@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseSellerLegalNotices } from '../src/app/seller-legal-config.ts';
+import { parseSellerLegalNotices, sellerLegalHttpsUrl } from '../src/app/seller-legal-config.ts';
 
 const published = {
   approved: true, version: '2026-12',
@@ -41,5 +41,14 @@ test('one unsafe document URL suppresses the entire set', () => {
     'https://docs.example.invalid\n/ai', 'https://docs.example.invalid\\@another.example/ai',
   ]) {
     assert.equal(parseSellerLegalNotices(JSON.stringify({ ...published, ai })), undefined, String(ai));
+  }
+});
+
+test('operator contact accepts only the configured absolute HTTPS URL without user info', () => {
+  const contact = 'https://operator.example.invalid/appeal';
+  assert.equal(sellerLegalHttpsUrl(contact), contact);
+  for (const value of [undefined, '//operator.example.invalid/appeal', 'http://operator.example.invalid/appeal',
+    'https://user:pass@operator.example.invalid/appeal', 'javascript:void(0)']) {
+    assert.equal(sellerLegalHttpsUrl(value), undefined);
   }
 });

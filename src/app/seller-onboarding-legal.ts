@@ -1,6 +1,6 @@
-import { checkAccess, core, sellerOnboarding } from './core';
-import { isStrictSellerLegalPackage, parseSellerLegalNotices, sameSellerLegalDocuments } from './seller-legal-config';
-import { projectSellerOnboardingLegal, sameLegalSnapshot, sellerLegalMode, type LegalManifest, type LegalSnapshot } from './seller-onboarding-legal-data';
+import { checkAccess, core, sellerOnboarding, shopApi } from './core';
+import { isStrictSellerLegalPackage, parseSellerLegalNotices, sameSellerLegalDocuments, sellerLegalHttpsUrl } from './seller-legal-config';
+import { projectSellerOnboardingLegal, projectSellerRestriction, sameLegalSnapshot, sellerLegalMode, type LegalManifest, type LegalSnapshot } from './seller-onboarding-legal-data';
 
 export const legalAiUnavailable = 'В строгом режиме ИИ в карточке товара доступен только после отдельного допуска. Ручное редактирование доступно.';
 
@@ -9,6 +9,15 @@ export function sellerLegalPolicy() {
   const parsed = parseSellerLegalNotices(process.env.SELLER_LEGAL_NOTICES);
   const notices = parsed && (mode !== 'required' || isStrictSellerLegalPackage(parsed)) ? parsed : undefined;
   return { mode, notices, allowed: mode === 'pilot' || (mode === 'required' && !!notices) };
+}
+
+export function sellerLegalContact() {
+  if (sellerLegalPolicy().mode === 'required') return sellerLegalHttpsUrl(process.env.SELLER_LEGAL_CONTACT_URL);
+}
+
+export async function readSellerRestriction(tenant: string, token: string) {
+  const result = await core<unknown>(shopApi(tenant) + '/legal/restriction', { token }).catch(() => undefined);
+  return projectSellerRestriction(result);
 }
 
 export async function readSellerOnboardingLegal(token: string) {

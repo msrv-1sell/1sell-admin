@@ -5,6 +5,7 @@ import { acceptInvitation, createShop, emailCode, login, logout, registerSeller,
 import { accessCookie, core, failure, seller, sellerOnboarding, shopHref, type Shop } from './core';
 import { SellerLegalLinks } from './seller-legal-links';
 import { RequiredShopForm } from './required-shop-form';
+import { SellerServiceRights } from './seller-service-rights';
 import { matchesSellerNotices, readSellerOnboardingLegal, sellerLegalPolicy } from './seller-onboarding-legal';
 
 export default async function HomePage() {
@@ -63,6 +64,7 @@ export default async function HomePage() {
           <label>Токен приглашения <input type="password" name="invitation" required minLength={43} maxLength={43} autoComplete="off" /></label>
         </ActionForm>
       </>}
+      {token && shops && policy.mode === 'required' && <SellerServiceRights />}
       {(mode === 'otp' || mode === 'otp+password') && <>
         <h2>Вход по коду из письма</h2>
         {policy.allowed && <ActionForm action={emailCode.bind(null, 'send')} submit="Запросить код">

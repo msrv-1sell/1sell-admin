@@ -6,6 +6,16 @@ export type LegalReceipt = LegalManifest & { tenant_id: string; accepted_at: str
 
 export const legalUnavailable = 'Подключение магазина сейчас недоступно. Проверьте допуск и документы у оператора сервиса.';
 export const legalChanged = 'Редакция или условия подключения изменились. Откройте актуальные документы и подтвердите их заново.';
+export const paidInvoicesUnavailable = 'Новые счета недоступны до проверки подписанного индивидуального приложения и поручения.';
+
+const restrictionReasons = {
+  operator_review: 'Проверка оператором сервиса',
+  policy_review: 'Проверка соблюдения правил сервиса',
+  content_review: 'Проверка материалов магазина',
+};
+export type SellerRestriction =
+  | { kind: 'active'; reason: string; decidedAt: string; reviewAt: string }
+  | { kind: 'clear' | 'unknown' };
 
 export function sellerLegalMode(mode: string | undefined, integrationMode: string | undefined) {
   if (integrationMode === 'on-prem' || mode === undefined || mode === 'pilot') return 'pilot';
@@ -14,6 +24,25 @@ export function sellerLegalMode(mode: string | undefined, integrationMode: strin
 
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+}
+
+function instant(value: unknown): value is string {
+  return typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    Number.isFinite(Date.parse(value));
+}
+
+export function projectSellerRestriction(value: unknown): SellerRestriction {
+  const fields = record(value);
+  if (fields?.restricted === false && fields.scope === null && fields.reason === null &&
+      fields.decided_at === null && fields.review_at === null) return { kind: 'clear' };
+  if (fields?.restricted === true && fields.scope === 'store' && typeof fields.reason === 'string' &&
+      Object.hasOwn(restrictionReasons, fields.reason) && instant(fields.decided_at) && instant(fields.review_at) &&
+      Date.parse(fields.review_at) >= Date.parse(fields.decided_at)) {
+    return { kind: 'active', reason: restrictionReasons[fields.reason as keyof typeof restrictionReasons],
+      decidedAt: fields.decided_at, reviewAt: fields.review_at };
+  }
+  return { kind: 'unknown' };
 }
 
 function snapshot(version: unknown, sha256: unknown, slug: unknown, hostname: unknown): LegalSnapshot | undefined {
@@ -40,9 +69,7 @@ function receipt(fields: Record<string, unknown> | undefined): LegalReceipt | un
   const accepted_at = fields?.accepted_at;
   const tenant_id = fields?.tenant_id;
   if (historical && typeof tenant_id === 'string' && !!tenant_id && !/[/\\\u0000-\u001f\u007f]/.test(tenant_id) &&
-      tenant_id !== '.' && tenant_id !== '..' && typeof accepted_at === 'string' &&
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|\+00:00)$/.test(accepted_at) &&
-      Number.isFinite(Date.parse(accepted_at))) return { ...historical, tenant_id, accepted_at };
+      tenant_id !== '.' && tenant_id !== '..' && instant(accepted_at)) return { ...historical, tenant_id, accepted_at };
 }
 
 export function projectSellerOnboardingLegal(value: unknown) {
