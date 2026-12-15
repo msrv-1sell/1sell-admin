@@ -56,6 +56,11 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     './order-channels': orderChannels,
     './order-status': orderStatus,
   });
+  const legalConfig = await load('../src/app/seller-legal-config.ts', {});
+  const legalData = await load('../src/app/seller-onboarding-legal-data.ts', { './seller-legal-config': legalConfig });
+  const legal = await load('../src/app/seller-onboarding-legal.ts', {
+    './core': core, './seller-legal-config': legalConfig, './seller-onboarding-legal-data': legalData,
+  });
   const actions = await load('../src/app/actions.ts', {
     './core': core,
     './order-channels': orderChannels,
@@ -66,6 +71,8 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     './storefront-catalog': await load('../src/app/storefront-catalog.ts', {}),
     './hosting-data': await load('../src/app/hosting-data.ts', {}),
     './sync-detail-data': syncDetailData,
+    './seller-onboarding-legal': legal,
+    './seller-onboarding-legal-data': legalData,
     'next/headers': headers,
     'next/cache': { revalidatePath() {} },
     'next/navigation': { redirect(path) { throw new Error(`redirect ${path}`); } },
@@ -327,6 +334,69 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
   const denied = await download.GET(request, { params: Promise.resolve({ tenant: 'b' }) });
   assert.equal(denied.status, 403);
   assert.equal(calls.at(-1)[1], `${prefix}/b/access?operation=data.export`);
+
+  await t.test('strict onboarding binds both actions to the displayed package and hostname', async task => {
+    const config = ['SAAS_LEGAL_MODE', 'SELLER_LEGAL_NOTICES', 'INTEGRATION_ACCESS_MODE'];
+    const old = config.map(key => process.env[key]);
+    task.after(() => config.forEach((key, index) => {
+      if (old[index] === undefined) delete process.env[key];
+      else process.env[key] = old[index];
+    }));
+    process.env.SAAS_LEGAL_MODE = 'required';
+    process.env.INTEGRATION_ACCESS_MODE = 'saas';
+    delete process.env.SELLER_LEGAL_NOTICES;
+    const prefix = '/api/v1/seller/onboarding';
+    const documents = Object.fromEntries(['offer', 'processing', 'tariffs', 'privacy', 'ai']
+      .map(key => [key, 'https://docs.example.invalid/' + key]));
+    const manifest = { version: 'test-a', sha256: 'a'.repeat(64), slug: 'fixture-shop', hostname: 'fixture-shop.stores.example.invalid',
+      party: 'Синтетический продавец', documents };
+    const transfer = form({ legal_version: manifest.version, legal_sha256: manifest.sha256, slug: manifest.slug,
+      legal_hostname: manifest.hostname, accept_offer: 'true', accept_processing: 'true', name: 'test', code: '012345' });
+    const before = calls.length;
+    assert.match((await actions.registerSeller({}, credentials)).message, /Регистрация недоступна/);
+    assert.match((await actions.emailCode('send', {}, credentials)).message, /кода недоступны/);
+    assert.equal((await actions.requestShopCode({}, transfer)).legalReload, true);
+    assert.equal((await actions.createShop({}, transfer)).legalReload, true);
+    assert.equal(calls.length, before);
+
+    process.env.SELLER_LEGAL_NOTICES = JSON.stringify({ approved: true, version: manifest.version, ...documents });
+    let active = manifest;
+    let domain = 'stores.example.invalid';
+    let status = 200;
+    reply = path => {
+      if (path === prefix + '/legal') return Response.json({ required: true, eligible: true, ...active }, { status });
+      if (path === prefix) return Response.json({ domain });
+      if (path === prefix + '/code') return Response.json({ status: 'queued' }, { status: 202 });
+      if (path === prefix + '/shop') return Response.json(shop, { status: 201 });
+      throw new Error('unexpected path ' + path);
+    };
+    transfer.append('accept_offer', 'true');
+    assert.match((await actions.requestShopCode({}, transfer)).message, /обе отдельные отметки/);
+    assert.match((await actions.createShop({}, transfer)).message, /обе отдельные отметки/);
+    assert.equal(calls.length, before);
+    transfer.set('accept_offer', 'true');
+    domain = 'other.example.invalid';
+    assert.match((await actions.requestShopCode({}, transfer)).message, /условия подключения изменились/);
+    domain = 'stores.example.invalid';
+    active = { ...manifest, documents: { ...documents, ai: 'https://docs.example.invalid/different' } };
+    assert.equal((await actions.createShop({}, transfer)).message, legalData.legalUnavailable);
+    active = { ...manifest, hostname: 'fixture-shop.other.example.invalid', sha256: 'b'.repeat(64) };
+    assert.equal((await actions.createShop({}, transfer)).message, legalData.legalChanged);
+    assert.ok(!calls.slice(before).some(call => call[1] === prefix + '/shop' || call[1] === prefix + '/code'));
+
+    active = manifest;
+    transfer.set('code', '0123');
+    assert.match((await actions.createShop({}, transfer)).message, /шестизначный код/);
+    status = 404;
+    assert.equal((await actions.requestShopCode({}, transfer)).message, legalData.legalUnavailable);
+    status = 200;
+    assert.match((await actions.requestShopCode({}, transfer)).message, /Запрос принят/);
+    const acceptance = { version: manifest.version, sha256: manifest.sha256, accept_offer: true, accept_processing: true };
+    assert.deepEqual(JSON.parse(calls.at(-1)[2]), { legal: acceptance });
+    transfer.set('code', '012345');
+    await assert.rejects(actions.createShop({}, transfer), /redirect \/shops\/a/);
+    assert.deepEqual(JSON.parse(calls.at(-1)[2]), { name: 'test', slug: manifest.slug, code: '012345', legal: acceptance });
+  });
 });
 
 test('sync details accept one exact filter, marketplace channels and the documented limits', () => {

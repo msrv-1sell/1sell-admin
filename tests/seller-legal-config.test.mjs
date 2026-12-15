@@ -24,6 +24,8 @@ test('seller notices reject absent, malformed, unapproved and partial configurat
     JSON.stringify({ ...published, version: '  ' }),
     JSON.stringify({ ...published, version: 'a'.repeat(65) }),
     JSON.stringify({ ...published, version: 'RU-1\nRU-2' }),
+    JSON.stringify({ ...published, version: 'RU-2026-12-15.1' }),
+    JSON.stringify({ ...published, version: 'ru-2026-12-15.2' }),
     JSON.stringify({ ...published, version: 202612 }),
     JSON.stringify({ ...published, ai: undefined }),
   ]) {

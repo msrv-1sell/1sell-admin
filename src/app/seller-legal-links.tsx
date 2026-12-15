@@ -1,9 +1,9 @@
 import { connection } from 'next/server';
-import { parseSellerLegalNotices } from './seller-legal-config';
+import { sellerLegalPolicy } from './seller-onboarding-legal';
 
 export async function SellerLegalLinks({ footer = false }: { footer?: boolean }) {
   await connection();
-  const notices = parseSellerLegalNotices(process.env.SELLER_LEGAL_NOTICES);
+  const { notices } = sellerLegalPolicy();
   if (!notices) return null;
 
   const navigation = <nav className="seller-legal" aria-label="Документы сервиса 1sell">

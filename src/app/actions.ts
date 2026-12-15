@@ -12,7 +12,9 @@ import { navigationTargets, type NavigationTarget } from './appearance-data';
 import { isAiPackOffer, positiveDecimal, type AiPackInvoice, type AiPackOffer } from './hosting-data';
 import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
-import { accessCookie, checkAccess, core, CoreError, failure, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
+import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
+import { checkLegalOnboarding, sellerLegalPolicy } from './seller-onboarding-legal';
+import { hasSellerLegalConfirmations, legalChanged, legalUnavailable, readLegalSnapshot, sellerLegalAcceptance, sellerLegalError } from './seller-onboarding-legal-data';
 
 export type FormResult = {
   message: string;
@@ -22,6 +24,7 @@ export type FormResult = {
   galleryConflict?: boolean;
   specifications?: CatalogSpecifications;
   specificationsConflict?: boolean;
+  legalReload?: boolean;
 };
 
 const cookieOptions = {
@@ -169,6 +172,7 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
 }
 
 export async function emailCode(action: 'send' | 'confirm', _: FormResult, data: FormData): Promise<FormResult> {
+  if (!sellerLegalPolicy().allowed) return { message: 'Запрос и подтверждение кода недоступны до настройки документов сервиса.' };
   try {
     const email = field(data, 'email', 254);
     if (action === 'send') {
@@ -216,6 +220,7 @@ export async function logout() {
 }
 
 export async function registerSeller(_: FormResult, data: FormData): Promise<FormResult> {
+  if (!sellerLegalPolicy().allowed) return { message: 'Регистрация недоступна до настройки документов сервиса.' };
   try {
     const config = await core<{ domain: string | null }>(sellerOnboarding);
     if (!config.domain) throw new CoreError(404);
@@ -233,9 +238,37 @@ export async function registerSeller(_: FormResult, data: FormData): Promise<For
   redirect('/');
 }
 
-export async function requestShopCode(): Promise<FormResult> {
+function rejectedLegal(reason: 'changed' | 'unavailable'): FormResult {
+  return { message: reason === 'changed' ? legalChanged : legalUnavailable, legalReload: true };
+}
+
+const missingLegalConfirmations = 'Прочитайте документы и поставьте обе отдельные отметки.';
+
+async function onboardingError(response: Response) {
+  if (response.status === 403 || response.status === 409) {
+    const body: unknown = await response.json().catch(() => undefined);
+    const reason = sellerLegalError(response.status, body);
+    if (reason) return rejectedLegal(reason);
+  }
+}
+
+export async function requestShopCode(_: FormResult, data: FormData): Promise<FormResult> {
+  const policy = sellerLegalPolicy();
+  if (!policy.allowed) return rejectedLegal('unavailable');
+  if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed');
   try {
-    await core(`${sellerOnboarding}/code`, { method: 'POST', token: await sellerToken() });
+    const token = await sellerToken();
+    const snapshot = policy.mode === 'required' ? readLegalSnapshot(data) : undefined;
+    if (policy.mode === 'required') {
+      if (!snapshot) return rejectedLegal('changed');
+      if (!hasSellerLegalConfirmations(data)) return { message: missingLegalConfirmations };
+      const decision = await checkLegalOnboarding(token, snapshot, false);
+      if (decision !== 'allowed') return rejectedLegal(decision);
+    }
+    const response = await coreResponse(`${sellerOnboarding}/code`, {
+      method: 'POST', token, body: snapshot ? { legal: sellerLegalAcceptance(snapshot) } : undefined,
+    });
+    if (!response.ok) return await onboardingError(response) ?? { message: failure(new CoreError(response.status)) };
     return { message: 'Запрос принят. Проверьте почту учётной записи.' };
   } catch (error) {
     return { message: failure(error) };
@@ -243,19 +276,41 @@ export async function requestShopCode(): Promise<FormResult> {
 }
 
 export async function createShop(_: FormResult, data: FormData): Promise<FormResult> {
+  const policy = sellerLegalPolicy();
+  if (!policy.allowed) return rejectedLegal('unavailable');
+  if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed');
   let destination: string;
   try {
-    const created = await core<Shop>(`${sellerOnboarding}/shop`, {
-      method: 'POST', token: await sellerToken(),
-      body: { name: field(data, 'name', 120), slug: field(data, 'slug', 63), code: field(data, 'code', 4) },
-    });
+    const token = await sellerToken();
+    const name = field(data, 'name', 120);
+    const code = policy.mode === 'required' ? field(data, 'code', 6, false) : field(data, 'code', 4);
+    const snapshot = policy.mode === 'required' ? readLegalSnapshot(data) : undefined;
+    if (policy.mode === 'required') {
+      if (!snapshot) return rejectedLegal('changed');
+      if (!hasSellerLegalConfirmations(data)) return { message: missingLegalConfirmations };
+      if (!/^[0-9]{6}$/.test(code)) return { message: 'Введите шестизначный код для текущей редакции документов.' };
+      const decision = await checkLegalOnboarding(token, snapshot, true);
+      if (decision !== 'allowed') return rejectedLegal(decision);
+    }
+    const response = await coreResponse(`${sellerOnboarding}/shop`, { method: 'POST', token, body: {
+      name, slug: snapshot?.slug ?? field(data, 'slug', 63), code,
+      ...(snapshot && { legal: sellerLegalAcceptance(snapshot) }),
+    } });
+    if (!response.ok) {
+      const refusal = await onboardingError(response);
+      if (refusal) return refusal;
+      throw new CoreError(response.status);
+    }
+    const created: Shop = await response.json();
     destination = shopHref(created.tenant_id);
   } catch (error) {
     if (error instanceof CoreError && error.status === 409) {
       return { message: 'Адрес занят или вы уже создали магазин самостоятельно.' };
     }
     if (error instanceof CoreError && error.status === 422) {
-      return { message: 'Проверьте адрес и код из письма. Если код истёк, запросите новый.' };
+      return { message: policy.mode === 'required' ?
+        'Проверьте код из письма. Если он выдан для других условий или истёк, запросите новый для текущей редакции.' :
+        'Проверьте адрес и код из письма. Если код истёк, запросите новый.' };
     }
     return { message: failure(error) };
   }

@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { withLocalBrowser } from './local-browser.mjs';
+
+const scenario = process.argv[2] ?? 'required';
+const base = '/seller/onboarding';
+const documents = Object.fromEntries(['offer', 'processing', 'tariffs', 'privacy', 'ai']
+  .map(id => [id, 'https://docs.example.invalid/' + id]));
+const version = 'TEST-A';
+const manifest = { version, sha256: 'a'.repeat(64), slug: 'fixture-shop', hostname: 'fixture-shop.stores.example.invalid',
+  party: 'Синтетическая организация', documents };
+const shop = { tenant_id: 'a', name: 'Тестовый магазин', role: 'owner', operations: ['catalog.read', 'catalog.write', 'billing.manage'] };
+const published = { approved: true, version, ...documents };
+const calls = [];
+let revision = manifest;
+let domain = 'stores.example.invalid';
+let noAdmission = false;
+let oldCore = false;
+let codeDenied = false;
+let nextConflict = false;
+let receipt;
+let boundCode;
+let stores = 0;
+const restoredCode = '012345';
+const authEndpoint = path => path.startsWith('/auth/');
+delete process.env.INTEGRATION_ACCESS_MODE;
+process.env.SAAS_LEGAL_MODE = scenario === 'pilot' ? 'pilot' : scenario === 'unknown' ? 'unexpected' : 'required';
+if (scenario === 'invalid') process.env.SELLER_LEGAL_NOTICES = JSON.stringify({ ...published, version: 'ru-2026-12-15.2' });
+else if (scenario === 'unknown') process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
+else if (scenario === 'required') process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
+else delete process.env.SELLER_LEGAL_NOTICES;
+
+const stub = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://127.0.0.1').pathname.replace(/^\/api\/v1/, '');
+  const token = req.headers.authorization;
+  const owner = token === 'Bearer owner-a';
+  const method = req.method;
+  const reply = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+  const parts = [];
+  for await (const part of req) parts.push(part);
+  const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
+  calls.push({ path, method, body, token });
+  if (path === '/meta/auth-config') return reply(200, { auth_mode: 'otp+password' });
+  if (path === '/auth/login') return reply(200, { access_token: 'owner-a', expires_in: 300 });
+  if (path === base) return reply(200, { domain });
+  if (path === '/seller/shops') return reply(200, owner && receipt ? [shop] : []);
+  if (path === base + '/legal') {
+    if (!token) return reply(401, {});
+    if (oldCore) return reply(404, {});
+    if (!owner || noAdmission) return reply(200, { required: true, eligible: false, receipt: null });
+    return reply(200, receipt ? { required: true, eligible: false, receipt } : { required: true, eligible: true, ...revision });
+  }
+  if (path === base + '/code' || path === base + '/shop') {
+    if (!owner) return reply(403, { error: { code: 'seller_legal_unavailable' } });
+    const expected = { version: revision.version, sha256: revision.sha256, accept_offer: true, accept_processing: true };
+    if (scenario === 'pilot') {
+      assert.equal(body?.legal, undefined);
+      if (path.endsWith('/code')) return reply(202, { status: 'queued' });
+      assert.equal(body.code, '0123');
+    } else {
+      assert.deepEqual(body.legal, expected);
+      if (codeDenied) return reply(403, { error: { code: 'seller_legal_unavailable', message: 'HIDDEN_DIAGNOSTIC' } });
+      if (nextConflict) return reply(409, { error: { code: 'seller_legal_changed', message: 'HIDDEN_DIAGNOSTIC' } });
+      if (path.endsWith('/code')) {
+        boundCode = { revision: revision.sha256, code: restoredCode };
+        return reply(202, { status: 'queued' });
+      }
+      if (!receipt && (boundCode?.revision !== revision.sha256 || body.code !== boundCode.code)) {
+        return reply(422, { error: { code: 'seller_verification_code_invalid' } });
+      }
+    }
+    if (!receipt) {
+      assert.equal(body.slug, manifest.slug);
+      stores++;
+      receipt = { ...revision, tenant_id: shop.tenant_id, accepted_at: '2026-12-15T00:00:00Z' };
+    }
+    return reply(201, shop);
+  }
+  if (path === '/seller/shops/a/access') return token ? reply(200, owner ? shop : { ...shop, role: 'staff' }) : reply(401, {});
+  if (path === '/seller/shops/b/access') return reply(403, {});
+  if (path === '/seller/shops/a/catalog/detail') return reply(200, { external_id: 'sku', title: 'Тестовый товар',
+    description_md: null, specifications: { version: 'a'.repeat(64), values: {}, manual: {} },
+    gallery: { version: 'b'.repeat(64), items: [] }, variants: [], next_offset: null });
+  if (path.endsWith('/hosting')) return reply(200, {
+    plan: 'free', sku_count: 0, sku_limit: 1000, orders_count: 0, orders_limit: 100, agent_orders_count: 0,
+    pro_quote: { amount_kopecks: '269000', period_start: '2027-01-31T12:30:00Z', period_end: '2027-02-28T12:30:00Z' },
+    invoices: [{ plan: 'pro', external_number: 'HISTORY-FIXTURE', amount_kopecks: '269000', period_start: '2026-01-01T00:00:00Z',
+      period_end: '2026-02-01T00:00:00Z', period_status: 'expired' }],
+    ai_pack_offers: [{ code: 'ai-500k', tokens: '500000', amount_kopecks: '29000' }],
+  });
+  if (path.endsWith('/catalog') || path.endsWith('/catalog/categories')) return reply(200, []);
+  return reply(404, {});
+});
+
+await withLocalBrowser(stub, async ({ page, open, signIn }) => {
+  const body = page.locator('body');
+  const attach = (label, exact = true) => page.getByText(label, { exact }).waitFor();
+  const button = name => page.getByRole('button', { name, exact: true });
+  const screenshot = name => process.argv[3] && page.screenshot({ path: join(process.argv[3], name + '.png') });
+  const submit = name => button(name).click();
+  const invite = page.getByText('Доступ запрещён.', { exact: true });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await open('/');
+  await button('Войти по паролю').waitFor();
+  if (scenario === 'invalid' || scenario === 'unknown') {
+    assert.equal(await button('Запросить код').count(), 0);
+    assert.equal(await page.getByText('Зарегистрироваться', { exact: true }).count(), 0);
+    if (scenario === 'invalid') assert.equal(await page.getByRole('navigation', { name: 'Документы сервиса 1sell' }).count(), 0);
+    await page.getByLabel('Почта', { exact: true }).last().fill('fixture@example.invalid');
+    await page.getByLabel('Пароль', { exact: true }).fill('synthetic-password');
+    await submit('Войти по паролю');
+    await button('Выйти').waitFor();
+    await attach('Подключение магазина сейчас недоступно.', false);
+    assert.equal(await button('Получить код для создания магазина').count(), 0);
+    assert.deepEqual(calls.filter(call => authEndpoint(call.path)).map(call => call.path), ['/auth/login']);
+    await open('/shops/a/product?external_id=sku');
+    await attach('В строгом режиме ИИ в карточке товара доступен только после отдельного допуска.', false);
+    const direct = await page.evaluate(async () => (await fetch('/shops/a/product/assistant', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'seller-cabinet' }, body: '{}',
+    })).status);
+    assert.equal(direct, 403);
+    assert.ok(!calls.some(call => call.path.includes('/catalog/assistant')));
+    await open('/');
+    await submit('Выйти');
+    await button('Войти по паролю').waitFor();
+    console.log(`Chromium: ${scenario} closes registration, OTP and catalog AI, preserving sign-in and logout`);
+    return;
+  }
+
+  await signIn('owner-a');
+  await open('/');
+  if (scenario === 'pilot') {
+    await submit('Получить код для создания магазина');
+    await attach('Запрос принят.', false);
+    await page.getByLabel('Название магазина', { exact: true }).fill(shop.name);
+    await page.getByLabel('Имя поддомена', { exact: false }).fill(manifest.slug);
+    await page.getByLabel('Код для создания магазина', { exact: true }).fill('0123');
+    await submit('Создать магазин');
+    await page.waitForURL('**/shops/a');
+    assert.equal(stores, 1);
+    console.log('Chromium: pilot preserves bodyless code request and four digits');
+    return;
+  }
+
+  const offer = page.getByRole('checkbox', { name: 'Принимаю договор и тариф выбранного магазина от имени продавца', exact: true });
+  const processing = page.getByRole('checkbox', { name: 'Даю поручение на обработку персональных данных в указанном объёме от имени продавца', exact: true });
+  const codeButton = button('Получить код для создания магазина');
+  const createButton = button('Создать магазин');
+  const title = page.getByLabel('Название магазина', { exact: true });
+  const code = page.getByLabel('Шестизначный код для создания магазина', { exact: true });
+  const checkBoth = async () => { await offer.check(); await processing.check(); };
+  const submitNew = async value => {
+    await title.fill(shop.name);
+    await code.fill(value);
+    assert.ok(await page.getByRole('form', { name: 'Подключение магазина' }).evaluate(form => form.checkValidity()));
+    await createButton.click();
+  };
+  await attach(manifest.party);
+  await attach(manifest.hostname);
+  await attach('Free · 0 ₽');
+  assert.equal(await offer.isChecked(), false);
+  assert.equal(await processing.isChecked(), false);
+  assert.ok(await codeButton.isDisabled());
+  await offer.check();
+  assert.ok(await codeButton.isDisabled());
+  assert.ok(await createButton.isDisabled());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await screenshot('legal-onboarding-390');
+  await checkBoth();
+  await codeButton.click();
+  await attach('Запрос принят.', false);
+  assert.equal(await offer.isChecked(), true);
+  assert.equal(await processing.isChecked(), true);
+  assert.equal(await createButton.isEnabled(), true);
+  const codeRequest = calls.find(call => call.path === base + '/code');
+  assert.deepEqual(codeRequest.body, { legal: { version, sha256: manifest.sha256, accept_offer: true, accept_processing: true } });
+
+  revision = { ...manifest, version: 'TEST-B', sha256: 'b'.repeat(64) };
+  await submitNew(restoredCode);
+  await attach('Редакция или условия подключения изменились.', false);
+  assert.ok(!calls.some(call => call.path === base + '/shop'));
+  assert.equal(await offer.count(), 0);
+  assert.equal(await processing.count(), 0);
+  await page.getByRole('link', { name: 'Загрузить актуальные условия' }).click();
+  await attach('Подключение магазина сейчас недоступно.', false);
+  assert.doesNotMatch(await body.innerText(), /TEST-B/);
+
+  revision = manifest;
+  await open('/');
+  await checkBoth();
+  domain = 'other.example.invalid';
+  revision = { ...manifest, sha256: 'c'.repeat(64), hostname: `${manifest.slug}.${domain}` };
+  await submitNew(restoredCode);
+  await attach('Редакция или условия подключения изменились.', false);
+  assert.ok(!calls.some(call => call.path === base + '/shop'));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open('/');
+  await attach(revision.hostname);
+  assert.equal(await offer.isChecked(), false);
+  assert.equal(await processing.isChecked(), false);
+  await checkBoth();
+  await submitNew(restoredCode);
+  await attach('Если он выдан для других условий', false);
+  assert.equal(stores, 0);
+  codeDenied = true;
+  await codeButton.click();
+  await attach('Подключение магазина сейчас недоступно.', false);
+  assert.doesNotMatch(await body.innerText(), /HIDDEN_DIAGNOSTIC/);
+  codeDenied = false;
+  await open('/');
+  await checkBoth();
+  nextConflict = true;
+  await codeButton.click();
+  await attach('Редакция или условия подключения изменились.', false);
+  nextConflict = false;
+  assert.equal(await offer.count(), 0);
+  await open('/');
+  await checkBoth();
+  await codeButton.click();
+  await attach('Запрос принят.', false);
+  assert.equal(await offer.isChecked(), true);
+  assert.equal(await processing.isChecked(), true);
+  const replay = await page.context().newPage();
+  await replay.goto(new URL('/', page.url()).href);
+  for (const confirmation of await replay.getByRole('checkbox').all()) await confirmation.check();
+  await replay.getByLabel('Название магазина', { exact: true }).fill(shop.name);
+  await replay.getByLabel('Шестизначный код для создания магазина', { exact: true }).fill(restoredCode);
+  await submitNew(restoredCode);
+  await page.waitForURL('**/shops/a');
+  await replay.getByRole('button', { name: 'Создать магазин', exact: true }).click();
+  await replay.waitForURL('**/shops/a');
+  await replay.close();
+  assert.equal(calls.findLast(call => call.path === base + '/shop').body.code, restoredCode);
+  assert.equal(stores, 1);
+  await page.getByRole('link', { name: 'Квитанция подключения', exact: true }).click();
+  await page.getByRole('heading', { name: 'Квитанция подключения магазина', exact: true }).waitFor();
+  assert.match(await body.innerText(), /15 декабря 2026.*UTC/);
+  await attach(revision.hostname);
+  assert.doesNotMatch(await body.innerText(), /012345|HIDDEN_DIAGNOSTIC/);
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await button('Печать квитанции').isVisible(), false);
+  assert.equal(await page.locator('.seller-legal-footer').isVisible(), false);
+  await screenshot('legal-receipt-print-1440');
+  await page.emulateMedia({ media: 'screen' });
+  await signIn('owner-new-session');
+  assert.equal((await open('/shops/a/legal-receipt')).status(), 404);
+  assert.doesNotMatch(await body.innerText(), /Синтетическая организация/);
+  await open('/shops/b');
+  await invite.waitFor();
+  assert.doesNotMatch(await body.innerText(), /Синтетическая организация/);
+  await signIn('owner-a');
+  noAdmission = true;
+  await open('/');
+  await attach('Подключение магазина сейчас недоступно.', false);
+  oldCore = true;
+  await open('/');
+  assert.equal(await codeButton.count(), 0);
+  oldCore = false;
+  noAdmission = false;
+  domain = 'stores.example.invalid';
+  await open('/shops/a/legal-receipt');
+  await attach(manifest.party);
+  await attach(revision.hostname);
+  console.log('Chromium: required 390/1440, separate confirmations, stale A→B, denied code, conflict, leading zero, prior OTP, receipt and print isolation');
+});

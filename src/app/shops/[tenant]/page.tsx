@@ -11,6 +11,7 @@ import { SyncReport, type SyncData } from '../../sync-report';
 import { SyncDetailSearch } from '../../sync-detail-search';
 import { parseSyncFilters, selectSyncDetail, syncDetailOperations, syncFilterNames, type SyncDetail, type SyncSearchParams } from '../../sync-detail-data';
 import { changeShop, logout } from '../../actions';
+import { readSellerOnboardingLegal } from '../../seller-onboarding-legal';
 import {
   catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannels, ordersQuery,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
@@ -88,7 +89,7 @@ export default async function ShopPage({ params, searchParams }: {
       const result = await read<Order[]>('orders.read', `/orders?${orderPage}`);
       return result?.data ? { data: result.data.filter(order => canReadOrderSource(order.channel, additional)) } : result;
     }
-    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names] = await Promise.all([
+    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names, legal] = await Promise.all([
       read<Product[]>('catalog.read', `/catalog?${catalogPage}`),
       read<CatalogCategory[]>('catalog.read', '/catalog/categories'),
       readOrders(),
@@ -99,15 +100,16 @@ export default async function ShopPage({ params, searchParams }: {
       read<PublishedSaleTerms>('sale.manage', '/sale-terms'),
       readSyncDetail(),
       orderChannelNames(additional),
+      shop.role === 'owner' ? readSellerOnboardingLegal(token) : undefined,
     ]);
     return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-      additional, channel, orderPage, names };
+      additional, channel, orderPage, names, hasLegalReceipt: legal?.receipt?.tenant_id === tenant };
   }
 
   const result = await loadShop().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
   const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-    additional, channel, orderPage, names } = result;
+    additional, channel, orderPage, names, hasLegalReceipt } = result;
   const shopFilters = { ...baseFilters, channel: channel ?? '!' };
   const settings = sale?.data?.settings;
   const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
@@ -131,6 +133,7 @@ export default async function ShopPage({ params, searchParams }: {
     <main>
       <nav>
         <Link href="/">Мои магазины</Link>
+        {hasLegalReceipt && <Link href={shopHref(tenant) + '/legal-receipt'} prefetch={false}>Квитанция подключения</Link>}
         {allowed(integrationOperation) && <Link href={`${shopHref(tenant)}/integrations`} prefetch={false}>Интеграции</Link>}
         {hosting && <Link href="#hosting">Тариф SaaS</Link>}
         <form action={logout}><button>Выйти</button></form>

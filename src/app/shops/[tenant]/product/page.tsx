@@ -6,6 +6,7 @@ import { checkAccess, core, CoreError, failure, offset, sellerToken, shopApi, sh
 import { CatalogGalleryEditor } from './catalog-gallery';
 import { CatalogSpecificationsEditor } from './catalog-specifications';
 import { CatalogAssistantPanel } from './assistant/panel';
+import { legalAiUnavailable, sellerLegalPolicy } from '../../../seller-onboarding-legal';
 
 type Variant = {
   id: string;
@@ -56,6 +57,7 @@ export default async function ProductPage({ params, searchParams }: {
   const variantOffset = offset(query.variants);
   const filters = shopPageFilters(query);
   const back = <Link href={`${shopHref(tenant)}?${new URLSearchParams(filters)}#catalog`}>К каталогу</Link>;
+  const canUseAssistant = sellerLegalPolicy().mode === 'pilot';
 
   async function loadProduct() {
     if (typeof externalId !== 'string' || !externalId || externalId.length > 128) throw new CoreError(400);
@@ -64,7 +66,7 @@ export default async function ProductPage({ params, searchParams }: {
     if (shop.tenant_id !== tenant || !shop.operations.includes('catalog.read')) throw new CoreError(403);
     const lookup = new URLSearchParams({ external_id: externalId, limit: String(pageSize), offset: String(variantOffset) });
     const product = await core<Product>(`${shopApi(tenant)}/catalog/detail?${lookup}`, { token });
-    const assistant = shop.operations.includes('catalog.write')
+    const assistant = canUseAssistant && shop.operations.includes('catalog.write')
       ? await readCatalogAssistant(tenant, token, product.external_id, shop.operations.includes('billing.manage')) : undefined;
     return { shop, product, assistant };
   }
@@ -97,6 +99,7 @@ export default async function ProductPage({ params, searchParams }: {
       description={product.description_md} specifications={product.specifications} gallery={product.gallery} />}
     {assistant?.kind === 'forbidden' && <p className="catalog-ai-access">Помощник недоступен. Доступ к блоку каталога выдаёт владелец магазина.</p>}
     {assistant?.kind === 'unavailable' && <p className="catalog-ai-access" role="status">Помощник временно недоступен. Ручное редактирование доступно.</p>}
+    {!canUseAssistant && editable && <p className="catalog-ai-access" role="status">{legalAiUnavailable}</p>}
     <section>
       <h2>Характеристики товара</h2>
       <CatalogSpecificationsEditor key={product.external_id} initial={product.specifications}

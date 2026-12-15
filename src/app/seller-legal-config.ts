@@ -5,6 +5,9 @@ const documentLabels = {
   tariffs: 'Тарифы',
   ai: 'Правила использования ИИ',
 };
+type DocumentId = keyof typeof documentLabels;
+export type SellerLegalDocuments = Record<DocumentId, string>;
+const documentIds = Object.keys(documentLabels) as DocumentId[];
 
 function documentUrl(value: unknown) {
   if (typeof value !== 'string' || /[\u0000-\u0020\u007f\\]/.test(value)) return;
@@ -12,10 +15,43 @@ function documentUrl(value: unknown) {
   if (!authority || authority.includes('@')) return;
   try {
     const url = new URL(value);
-    if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return url.href;
+    if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return value;
   } catch {
     return;
   }
+}
+
+export function sellerLegalVersion(value: unknown): value is string {
+  return typeof value === 'string' && value === value.trim() && !!value &&
+    Array.from(value).length <= 64 && !/[\u0000-\u001f\u007f]/.test(value) && !/^RU-2026-12-15\.[12]$/i.test(value);
+}
+
+export function parseSellerLegalDocuments(value: unknown): SellerLegalDocuments | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const record = value as Record<string, unknown>;
+  const documents = {} as SellerLegalDocuments;
+  for (const id of documentIds) {
+    const url = documentUrl(record[id]);
+    if (!url) return;
+    documents[id] = url;
+  }
+  return documents;
+}
+
+export function sellerLegalDocumentLinks(documents: SellerLegalDocuments) {
+  return documentIds.map(id => ({ id, label: documentLabels[id], href: documents[id] }));
+}
+
+export function sameSellerLegalDocuments(first: SellerLegalDocuments, second: SellerLegalDocuments) {
+  return documentIds.every(id => first[id] === second[id]);
+}
+
+export function isStrictSellerLegalPackage(notices: NonNullable<ReturnType<typeof parseSellerLegalNotices>>) {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(notices.version) && documentIds.every(id => {
+    const raw = notices.documents[id];
+    const url = new URL(raw);
+    return !/[?#]/.test(raw) && !url.port && /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(url.hostname);
+  });
 }
 
 export function parseSellerLegalNotices(raw: string | undefined) {
@@ -30,13 +66,6 @@ export function parseSellerLegalNotices(raw: string | undefined) {
   const config = value as Record<string, unknown>;
   if (config.approved !== true || typeof config.version !== 'string') return;
   const version = config.version.trim();
-  if (!version || Array.from(version).length > 64 || /[\u0000-\u001f\u007f]/.test(version)) return;
-
-  const links = [];
-  for (const [id, label] of Object.entries(documentLabels)) {
-    const href = documentUrl(config[id]);
-    if (!href) return;
-    links.push({ id, label, href });
-  }
-  return { version, links };
+  const documents = parseSellerLegalDocuments(config);
+  if (sellerLegalVersion(version) && documents) return { version, documents, links: sellerLegalDocumentLinks(documents) };
 }

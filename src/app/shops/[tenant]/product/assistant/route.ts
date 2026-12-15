@@ -4,6 +4,7 @@ import {
 import { catalogAssistantPath, readAssistantRemaining } from '../../../../catalog-assistant-server';
 import { checkAccess, core, coreResponse, CoreError, sellerToken } from '../../../../core';
 import { requireSellerJsonOrigin } from '../../../../integrations/seller-json-origin';
+import { sellerLegalPolicy } from '../../../../seller-onboarding-legal';
 
 const responseHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 const maxPayloadSize = 96 * 1024;
@@ -44,6 +45,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ten
     requireSellerJsonOrigin(request);
     const { tenant } = await params;
     const token = await sellerToken();
+    if (sellerLegalPolicy().mode !== 'pilot') throw new CoreError(403);
     const shop = await checkAccess(tenant, token, 'catalog.write');
     if (shop.tenant_id !== tenant || !shop.operations.includes('catalog.read') || !shop.operations.includes('catalog.write')) {
       throw new CoreError(403);

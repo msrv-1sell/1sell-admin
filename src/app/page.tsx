@@ -4,6 +4,8 @@ import { ActionForm } from './action-form';
 import { acceptInvitation, createShop, emailCode, login, logout, registerSeller, requestShopCode } from './actions';
 import { accessCookie, core, failure, seller, sellerOnboarding, shopHref, type Shop } from './core';
 import { SellerLegalLinks } from './seller-legal-links';
+import { RequiredShopForm } from './required-shop-form';
+import { matchesSellerNotices, readSellerOnboardingLegal, sellerLegalPolicy } from './seller-onboarding-legal';
 
 export default async function HomePage() {
   const token = (await cookies()).get(accessCookie)?.value;
@@ -18,12 +20,20 @@ export default async function HomePage() {
     error = failure(reason);
   }
   const domain = (await selfService)?.domain;
+  const policy = sellerLegalPolicy();
+  const legal = token && shops && domain && policy.mode === 'required' && policy.allowed
+    ? await readSellerOnboardingLegal(token) : undefined;
+  const manifest = legal?.manifest;
+  const receipt = legal?.receipt;
 
   return (
     <main>
       <h1>Кабинет продавца 1sell</h1>
       <SellerLegalLinks />
       {error && <p role="alert">{error}</p>}
+      {!token && !policy.allowed && <p role="status">
+        Регистрация и получение нового кода недоступны до настройки документов сервиса.
+      </p>}
       {token && <form action={logout}><button>Выйти</button></form>}
       {shops && <>
         <h2>Ваши магазины</h2>
@@ -33,6 +43,7 @@ export default async function HomePage() {
         {domain && <section aria-labelledby="create-shop">
           <h2 id="create-shop">Создать магазин</h2>
           <p>Один магазин на тарифе Free на учётную запись.</p>
+          {policy.mode === 'pilot' ? <>
           <ActionForm action={requestShopCode} submit="Получить код для создания магазина">{null}</ActionForm>
           <ActionForm action={createShop} submit="Создать магазин">
             <label>Название магазина <input name="name" required maxLength={120} /></label>
@@ -41,6 +52,10 @@ export default async function HomePage() {
             <label>Код для создания магазина <input name="code" required inputMode="numeric" pattern="[0-9]{4}"
               autoComplete="one-time-code" /></label>
           </ActionForm>
+          </> : receipt && shops.some(shop => shop.tenant_id === receipt.tenant_id && shop.role === 'owner') ?
+            <p><Link href={shopHref(receipt.tenant_id) + '/legal-receipt'} prefetch={false}>Квитанция подключения магазина</Link></p> :
+            <RequiredShopForm manifest={manifest && manifest.hostname === `${manifest.slug}.${domain}` &&
+              matchesSellerNotices(manifest, policy.notices) ? manifest : undefined} />}
         </section>}
         <h2>Принять приглашение</h2>
         <ActionForm action={acceptInvitation} submit="Принять">
@@ -50,21 +65,21 @@ export default async function HomePage() {
       </>}
       {(mode === 'otp' || mode === 'otp+password') && <>
         <h2>Вход по коду из письма</h2>
-        <ActionForm action={emailCode.bind(null, 'send')} submit="Запросить код">
+        {policy.allowed && <ActionForm action={emailCode.bind(null, 'send')} submit="Запросить код">
           <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
-        </ActionForm>
+        </ActionForm>}
         <ActionForm action={login} submit="Войти по коду">
           <input type="hidden" name="mode" value="otp" />
           <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
           <label>Код <input name="credential" inputMode="numeric" pattern="[0-9]{4}" autoComplete="one-time-code" required /></label>
         </ActionForm>
-        <details>
+        {policy.allowed && <details>
           <summary>Подтвердить почту для приглашения</summary>
           <ActionForm action={emailCode.bind(null, 'confirm')} submit="Подтвердить почту">
             <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
             <label>Код из письма <input name="code" inputMode="numeric" pattern="[0-9]{4}" required /></label>
           </ActionForm>
-        </details>
+        </details>}
       </>}
       {(mode === 'password' || mode === 'otp+password') && <>
         <h2>Вход по паролю</h2>
@@ -73,7 +88,7 @@ export default async function HomePage() {
           <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
           <label>Пароль <input type="password" name="credential" autoComplete="current-password" required /></label>
         </ActionForm>
-        {domain && <details>
+        {domain && policy.allowed && <details>
           <summary>Зарегистрироваться</summary>
           <ActionForm action={registerSeller} submit="Создать учётную запись">
             <label>Почта <input type="email" name="email" autoComplete="email" required maxLength={254} /></label>
