@@ -10,7 +10,7 @@ export const integrationCopy = {
     category: 'Категория', allCategories: 'Все категории', language: 'Язык интерфейса',
     apply: 'Показать', reset: 'Сбросить фильтры', empty: 'В каталоге пока нет коннекторов.',
     noMatches: 'По заданным фильтрам ничего не найдено.',
-    publisher: 'Издатель', version: 'Версия', countries: 'Страны',
+    publisher: 'Издатель', version: 'Версия профиля', countries: 'Страны',
     languages: 'Языки коннектора', compatibility: 'Совместимость', capabilities: 'Возможности',
     permissions: 'Роли ключей Core', unknownPermission: 'Неизвестное право',
     runtime: 'Среда запуска', scope: 'Область действия', license: 'Лицензия',
@@ -30,7 +30,7 @@ export const integrationCopy = {
     runtimes: { external: 'Внешняя среда', container: 'Контейнер', '1c': '1С', core: 'Встроено в Core' },
     scopes: { tenant: 'Магазин', marketplace: 'Маркетплейс' },
     statuses: { preview: 'Предпросмотр', available: 'Доступен' },
-    licenses: { 'open-source': 'Открытый код', commercial: 'Коммерческая' },
+    licenses: { 'open-source': 'Открытый код', commercial: 'Коммерческая', pending: 'Лицензия пока не определена' },
   },
   en: {
     title: 'Integrations', back: 'Back to shop', shops: 'Shops and sign-in',
@@ -43,7 +43,7 @@ export const integrationCopy = {
     category: 'Category', allCategories: 'All categories', language: 'Interface language',
     apply: 'Show results', reset: 'Reset filters', empty: 'There are no connectors in the catalog yet.',
     noMatches: 'No connectors match these filters.',
-    publisher: 'Publisher', version: 'Version', countries: 'Countries',
+    publisher: 'Publisher', version: 'Profile version', countries: 'Countries',
     languages: 'Connector languages', compatibility: 'Compatibility', capabilities: 'Capabilities',
     permissions: 'Core key roles', unknownPermission: 'Unknown permission',
     runtime: 'Runtime', scope: 'Scope', license: 'License',
@@ -63,7 +63,7 @@ export const integrationCopy = {
     runtimes: { external: 'External runtime', container: 'Container', '1c': '1C', core: 'Built into Core' },
     scopes: { tenant: 'Shop', marketplace: 'Marketplace' },
     statuses: { preview: 'Preview', available: 'Available' },
-    licenses: { 'open-source': 'Open source', commercial: 'Commercial' },
+    licenses: { 'open-source': 'Open source', commercial: 'Commercial', pending: 'License pending' },
   },
 };
 

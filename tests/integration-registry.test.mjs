@@ -16,6 +16,11 @@ const externalConnector = {
   runtime: 'external', scope: 'tenant', license: { type: 'open-source' }, status: 'preview',
 };
 const snapshot = connectors => JSON.stringify({ schema_version: 1, connectors });
+const repositories = {
+  'connector.example': 'https://github.com/msrv-1sell/1sell-connector-template',
+  'connector.cdek': 'https://github.com/msrv-1sell/1sell-connector-cdek',
+  'connector.yookassa': 'https://github.com/msrv-1sell/1sell-connector-yookassa',
+};
 
 test('registry accepts an English-only name, other languages and declared future roles', () => {
   const local = { ...externalConnector, id: 'connector.local-test', name: { en: 'Local test', ru: 'Местный тест', de: 'Lokaler Test' },
@@ -65,11 +70,15 @@ test('checked-in registry is valid and 1C preview declares only supported operat
   const bytes = await readFile(new URL('../src/app/integrations/registry.json', import.meta.url));
   const registry = parseRegistry(bytes);
   assert.equal(registry.status, 'ready');
-  const oneC = registry.connectors.find(item => item.id === 'connector.1c');
+  const entries = JSON.parse(bytes).connectors;
+  const oneC = entries.find(item => item.id === 'connector.1c');
   assert.ok(oneC);
   assert.equal(oneC.status, 'preview');
+  assert.deepEqual(oneC.license, { type: 'pending' });
+  assert.ok(!Object.hasOwn(oneC, 'repository'));
   assert.deepEqual(new Set(oneC.capabilities), new Set(['catalog.export', 'stocks.export', 'prices.export']));
   assert.deepEqual(oneC.permissions, ['write']);
+  assert.deepEqual(Object.fromEntries(entries.filter(card => card.repository).map(card => [card.id, card.repository])), repositories);
   const yookassa = registry.connectors.find(item => item.id === 'connector.yookassa');
   const cdek = registry.connectors.find(item => item.id === 'connector.cdek');
   for (const card of [yookassa, cdek]) {
@@ -79,6 +88,24 @@ test('checked-in registry is valid and 1C preview declares only supported operat
     assert.equal(card.compatibility.core, '>=0.1.39 <0.2.0');
     assert.deepEqual(card.permissions, []);
   }
+});
+
+test('a pending license is allowed only on a preview without a provider or repository', () => {
+  const pending = { ...externalConnector, license: { type: 'pending' } };
+  assert.deepEqual(parseRegistry(snapshot([pending])), { status: 'ready', connectors: [pending] });
+  for (const invalid of [
+    { status: 'available' },
+    { license: { type: 'pending', provider: 'gitsell' } },
+    { repository: repositories['connector.example'] },
+  ]) assert.deepEqual(parseRegistry(snapshot([{ ...pending, ...invalid }])), { status: 'invalid' });
+});
+
+test('only the legacy 1C preview drops an incorrect open-source label and repository', () => {
+  const legacy = { ...externalConnector, id: 'connector.1c', repository: 'https://github.com/example/legacy-profile' };
+  const result = parseRegistry(snapshot([legacy, externalConnector]));
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.connectors[0], { ...externalConnector, id: legacy.id, license: { type: 'pending' } });
+  assert.deepEqual(result.connectors[1], externalConnector);
 });
 
 test('the offline import copies exact bytes, reports stale copies and preserves the last valid snapshot', async t => {

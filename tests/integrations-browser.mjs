@@ -42,6 +42,11 @@ const stub = createServer((req, res) => {
 });
 
 const route = '/shops/a/integrations';
+const repositories = {
+  'connector.example': 'https://github.com/msrv-1sell/1sell-connector-template',
+  'connector.cdek': 'https://github.com/msrv-1sell/1sell-connector-cdek',
+  'connector.yookassa': 'https://github.com/msrv-1sell/1sell-connector-yookassa',
+};
 await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   const errors = [];
   const alerts = page.locator('main').getByRole('alert');
@@ -55,11 +60,29 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   await page.getByRole('link', { name: 'Интеграции', exact: true }).click();
   await page.waitForURL('**' + route);
   await page.getByRole('heading', { name: 'Интеграции', exact: true }).waitFor();
+  const cards = page.getByRole('article');
+  const connector = id => page.locator(`article[aria-labelledby="${id}"]`);
+  const checkPublicRepositories = async label => {
+    for (const [id, url] of Object.entries(repositories)) {
+      const link = connector(id).getByRole('link', { name: label, exact: true });
+      assert.equal(await link.getAttribute('href'), url);
+      assert.equal(await link.getAttribute('rel'), 'noreferrer');
+    }
+    assert.equal(await cards.getByRole('link', { name: label, exact: true }).count(), 3);
+  };
+  const checkPending = async locale => {
+    const oneC = connector('connector.1c');
+    const text = await oneC.innerText();
+    assert.match(text, locale === 'ru' ? /Лицензия пока не определена/ : /License pending/);
+    assert.doesNotMatch(text, /Открытый код|Open source|GitSell|Скачать|Купить|Download|Buy/);
+    assert.equal(await oneC.getByRole('link').count(), 0);
+    assert.equal(await oneC.getByRole('button').count(), 0);
+    assert.equal(await oneC.getByText(locale === 'ru' ? 'Версия профиля' : 'Profile version', { exact: true }).count(), 1);
+  };
 
   for (const [width, height, screenshot] of [[1200, 900, process.argv[2]], [390, 844, process.argv[3]]]) {
     await page.setViewportSize({ width, height });
     await open(route);
-    const cards = page.getByRole('article');
     assert.equal(await cards.count(), 7);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const ozon = page.getByRole('article', { name: 'Ozon', exact: true });
@@ -68,8 +91,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     assert.match(await ozon.innerText(), /readwrite[\s\S]*connector:ozon-sandbox/);
     assert.doesNotMatch(await ozon.innerText(), /Неизвестное право/);
     const oneC = page.getByRole('article', { name: '1С', exact: true });
-    assert.match(await oneC.innerText(), /Открытый код[\s\S]*Выгрузка каталога[\s\S]*Выгрузка остатков[\s\S]*Выгрузка цен/);
+    assert.match(await oneC.innerText(), /Выгрузка каталога[\s\S]*Выгрузка остатков[\s\S]*Выгрузка цен/);
     assert.doesNotMatch(await oneC.innerText(), /Импорт заказов|GitSell|Неизвестное право/);
+    await checkPending('ru');
+    await checkPublicRepositories('Репозиторий');
     assert.equal(await cards.getByRole('button').count(), 0);
     if (width === 390) {
       const code = cards.locator('code').filter({ hasText: /^connector:wildberries-sandbox$/ });
@@ -80,6 +105,14 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
       }), 1);
     }
     if (screenshot) await page.screenshot({ path: screenshot, fullPage: true, style: 'nextjs-portal { display: none; }' });
+    await open(route + '?lang=en');
+    await checkPending('en');
+    await checkPublicRepositories('Repository');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 390 && process.argv[4]) {
+      await page.screenshot({ path: process.argv[4], fullPage: true, style: 'nextjs-portal { display: none; }' });
+    }
+    await open(route);
 
     const form = page.locator('form[method="get"]');
     await form.locator('select[name="country"]').selectOption('RU');
@@ -128,6 +161,14 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   await signIn('owner-a');
   const snapshot = join(appDirectory, 'src/app/integrations/registry.json');
   const data = JSON.parse(await readFile(snapshot, 'utf8'));
+  const legacy = { ...data.connectors.find(item => item.id === 'connector.1c'), license: { type: 'open-source' },
+    repository: 'https://github.com/example/legacy-profile' };
+  await writeFile(snapshot, JSON.stringify({ schema_version: 1, connectors: [legacy] }));
+  await open(route);
+  await checkPending('ru');
+  await open(route + '?lang=en');
+  await checkPending('en');
+
   const external = { ...data.connectors.find(item => item.id === 'connector.example'), name: { en: 'English-only connector' },
     permissions: ['readwrite', 'connector:future', 'future.read'], repository: 'https://github.com/example/public-repo' };
   await writeFile(snapshot, JSON.stringify({ schema_version: 1, connectors: [external] }));
@@ -154,5 +195,5 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.ok(requests.some(([, path, operation]) => path === '/access' && operation === 'integrations.manage'));
   assert.ok(requests.every(([, , , method]) => method === 'GET'));
   assert.deepEqual(errors, []);
-  console.log('Chromium: integrations at 1200 and 390 px, filters, EN fallback, shop access, invalid registry and existing sections passed');
+  console.log('Chromium: RU/EN at 1200 and 390 px, pending license, legacy 1C, public links, filters, shop access and invalid registry passed');
 });

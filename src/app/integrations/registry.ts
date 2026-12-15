@@ -40,7 +40,7 @@ export type Connector = {
   permissions: string[];
   runtime: 'external' | 'container' | '1c' | 'core';
   scope: 'tenant' | 'marketplace';
-  license: { type: 'open-source' | 'commercial'; provider?: 'gitsell' };
+  license: { type: 'open-source' | 'commercial' | 'pending'; provider?: 'gitsell' };
   status: 'preview' | 'available';
   repository?: string;
 };
@@ -116,8 +116,9 @@ function isConnector(value: unknown): value is Connector {
     list(capabilities, entry => text(entry, 96) && /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/.test(entry)) &&
     list(permissions, entry => text(entry, 160)) &&
     oneOf(runtime, ['external', 'container', '1c', 'core']) && oneOf(scope, ['tenant', 'marketplace']) &&
-    record(license) && onlyKeys(license, ['type', 'provider']) && oneOf(license.type, ['open-source', 'commercial']) &&
+    record(license) && onlyKeys(license, ['type', 'provider']) && oneOf(license.type, ['open-source', 'commercial', 'pending']) &&
     (license.provider === undefined || (license.type === 'commercial' && license.provider === 'gitsell')) &&
+    (license.type !== 'pending' || (status === 'preview' && repository === undefined)) &&
     oneOf(status, ['preview', 'available']) && (repository === undefined || isRepository(repository));
 }
 
@@ -157,8 +158,18 @@ export function parseRegistry(raw: string | Uint8Array): RegistryResult {
   if (!onlyKeys(payload, ['schema_version', 'connectors']) || !Array.isArray(payload.connectors) ||
       !payload.connectors.every(isConnector)) return { status: 'invalid' };
   const connectors = payload.connectors;
-  return new Set(connectors.map(({ id }) => id)).size === connectors.length
-    ? { status: 'ready', connectors } : { status: 'invalid' };
+  if (new Set(connectors.map(({ id }) => id)).size !== connectors.length) return { status: 'invalid' };
+  return {
+    status: 'ready',
+    connectors: connectors.map(connector => {
+      if (connector.id !== 'connector.1c' || connector.status !== 'preview' || connector.license.type !== 'open-source') {
+        return connector;
+      }
+      // Older v1 snapshots incorrectly classified the 1C preview as open source.
+      const { repository, ...profile } = connector;
+      return { ...profile, license: { type: 'pending' } };
+    }),
+  };
 }
 
 export function connectorName(connector: Connector, locale: IntegrationLocale) {
