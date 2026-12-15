@@ -396,6 +396,15 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     transfer.set('code', '012345');
     await assert.rejects(actions.createShop({}, transfer), /redirect \/shops\/a/);
     assert.deepEqual(JSON.parse(calls.at(-1)[2]), { name: 'test', slug: manifest.slug, code: '012345', legal: acceptance });
+
+    reply = path => {
+      if (path === prefix) return Response.json({ domain });
+      assert.equal(path, '/api/v1/auth/register');
+      return Response.json({ access_token: 'synthetic', expires_in: 300 });
+    };
+    const newSeller = { email: 'new-seller@example.invalid', password: 'synthetic-password' };
+    await assert.rejects(actions.registerSeller({}, form(newSeller)), /redirect \/$/);
+    assert.deepEqual(calls.at(-1), ['POST', '/api/v1/auth/register', JSON.stringify(newSeller), null]);
   });
 
   await t.test('OTP sign-in uses the internal seller route in required and preserves the pilot and Community flows', async task => {
@@ -422,13 +431,18 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     }
     assert.deepEqual(results[0], results[1]);
     assert.match(results[0].message, /Если для этого адреса/);
+    const documents = Object.fromEntries(['offer', 'processing', 'tariffs', 'privacy', 'ai']
+      .map(key => [key, 'https://docs.example.invalid/' + key]));
+    process.env.SELLER_LEGAL_NOTICES = JSON.stringify({ approved: true, version: 'test-a', ...documents });
+    assert.deepEqual(await actions.emailCode('send', {}, form({ email: 'owner@example.invalid' })), results[0]);
+    assert.deepEqual(calls.at(-1), ['POST', internal, JSON.stringify({ email: 'owner@example.invalid' }), null]);
     for (status of [404, 503]) {
       assert.equal((await actions.emailCode('send', {}, credentials)).message, 'Сервис временно недоступен.');
     }
-    assert.deepEqual(calls.slice(before).map(call => call[1]), Array(4).fill(internal));
+    assert.deepEqual(calls.slice(before).map(call => call[1]), Array(5).fill(internal));
     process.env.SAAS_LEGAL_MODE = 'unexpected';
     assert.match((await actions.emailCode('send', {}, credentials)).message, /кода недоступны/);
-    assert.equal(calls.length, before + 4);
+    assert.equal(calls.length, before + 5);
     reply = path => {
       assert.equal(path, '/api/v1/auth/signup');
       return Response.json({ status: 'ok' });
