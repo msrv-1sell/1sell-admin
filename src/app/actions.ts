@@ -12,7 +12,7 @@ import { navigationTargets, type NavigationTarget } from './appearance-data';
 import { isAiPackOffer, positiveDecimal, type AiPackInvoice, type AiPackOffer } from './hosting-data';
 import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
-import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, requestExistingSellerLoginCode, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
+import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, loginExistingSeller, requestExistingSellerLoginCode, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
 import { checkLegalOnboarding, readSellerRestriction, sellerLegalPolicy } from './seller-onboarding-legal';
 import { canIssueSellerMcp, hasSellerLegalConfirmations, legalChanged, legalUnavailable, paidInvoicesUnavailable, readLegalSnapshot, sellerLegalAcceptance, sellerLegalError } from './seller-onboarding-legal-data';
 
@@ -174,8 +174,11 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
   }
 }
 
-export async function emailCode(action: 'send' | 'confirm', _: FormResult, data: FormData): Promise<FormResult> {
+const sellerEnrollmentUnavailable = 'Регистрация по коду недоступна до настройки документов сервиса.';
+
+export async function emailCode(action: 'send' | 'enroll' | 'confirm', _: FormResult, data: FormData): Promise<FormResult> {
   const policy = sellerLegalPolicy();
+  if (action === 'enroll' && (policy.mode !== 'required' || !policy.allowed)) return { message: sellerEnrollmentUnavailable };
   const existingLogin = action === 'send' && policy.mode === 'required';
   if (!policy.allowed && !existingLogin) return { message: 'Запрос и подтверждение кода недоступны до настройки документов сервиса.' };
   try {
@@ -184,9 +187,10 @@ export async function emailCode(action: 'send' | 'confirm', _: FormResult, data:
       await requestExistingSellerLoginCode(email);
       return { message: 'Если для этого адреса доступен вход по коду, письмо придёт на почту.' };
     }
-    if (action === 'send') {
+    if (action === 'send' || action === 'enroll') {
       await core('/auth/signup', { method: 'POST', body: { email } });
-      return { message: 'Запрос кода принят. Проверьте почту.' };
+      return { message: action === 'enroll' ? 'Если первый вход для этого адреса доступен, письмо с кодом придёт на почту.' :
+        'Запрос кода принят. Проверьте почту.' };
     }
     const result = await core<{ status: string }>('/auth/confirm', {
       method: 'POST', body: { email, code: field(data, 'code', 4) },
@@ -198,18 +202,21 @@ export async function emailCode(action: 'send' | 'confirm', _: FormResult, data:
   }
 }
 
-export async function login(_: FormResult, data: FormData): Promise<FormResult> {
+async function sellerLogin(data: FormData, enrollment: boolean): Promise<FormResult> {
+  const policy = sellerLegalPolicy();
+  if (enrollment && (policy.mode !== 'required' || !policy.allowed)) return { message: sellerEnrollmentUnavailable };
   let destination = '/';
   try {
     const email = field(data, 'email', 254);
-    const mode = field(data, 'mode', 8);
+    const mode = enrollment ? 'otp' : field(data, 'mode', 8);
     if (mode !== 'otp' && mode !== 'password') throw new CoreError(400);
     const body = mode === 'otp'
       ? { email, otp_code: field(data, 'credential', 4) }
       : { email, password: field(data, 'credential', 1024, false) };
-    const { access_token: token, expires_in: ttl } = await core<{ access_token: string; expires_in: number }>(
-      '/auth/login', { method: 'POST', body },
-    );
+    const session = body.otp_code && policy.mode !== 'pilot' && !enrollment
+      ? await loginExistingSeller(email, body.otp_code)
+      : await core<{ access_token: string; expires_in: number }>('/auth/login', { method: 'POST', body });
+    const { access_token: token, expires_in: ttl } = session;
     if (!token || !Number.isSafeInteger(ttl) || ttl <= 0) throw new CoreError(502);
     const shops = await core<Shop[]>(seller, { token });
     if (shops.length === 1) {
@@ -221,6 +228,14 @@ export async function login(_: FormResult, data: FormData): Promise<FormResult> 
     return { message: failure(error) };
   }
   redirect(destination);
+}
+
+export async function login(_: FormResult, data: FormData): Promise<FormResult> {
+  return sellerLogin(data, false);
+}
+
+export async function loginForEnrollment(_: FormResult, data: FormData): Promise<FormResult> {
+  return sellerLogin(data, true);
 }
 
 export async function logout() {

@@ -418,6 +418,7 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     process.env.INTEGRATION_ACCESS_MODE = 'saas';
     delete process.env.SELLER_LEGAL_NOTICES;
     const internal = '/internal/v1/seller/login-code';
+    const internalLogin = '/internal/v1/seller/login';
     const before = calls.length;
     let status = 202;
     reply = path => {
@@ -453,6 +454,87 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     process.env.INTEGRATION_ACCESS_MODE = 'on-prem';
     assert.match((await actions.emailCode('send', {}, credentials)).message, /Запрос кода принят/);
     assert.deepEqual(calls.slice(-2).map(call => call[1]), Array(2).fill('/api/v1/auth/signup'));
+
+    process.env.INTEGRATION_ACCESS_MODE = 'saas';
+    delete process.env.SELLER_LEGAL_NOTICES;
+    const otp = form({ email: 'owner@example.invalid', mode: 'otp', credential: '0123' });
+    const previousCookie = cookie;
+    const expectedOtp = JSON.stringify({ email: 'owner@example.invalid', otp_code: '0123' });
+    for (const [responseStatus, message] of [
+      [404, 'Сервис временно недоступен.'], [401, 'Войдите снова или проверьте данные для входа.'],
+    ]) {
+      reply = path => {
+        assert.equal(path, internalLogin);
+        return new Response(null, { status: responseStatus });
+      };
+      assert.equal((await actions.login({}, otp)).message, message);
+      assert.deepEqual(calls.at(-1), ['POST', internalLogin, expectedOtp, null]);
+      assert.equal(cookie, previousCookie);
+    }
+
+    reply = path => {
+      if (path === internalLogin) return Response.json({ access_token: 'existing-owner', expires_in: 300 });
+      if (path === prefix) return Response.json([shop]);
+      assert.equal(path, `${prefix}/a/access`);
+      return Response.json(shop);
+    };
+    await assert.rejects(actions.login({}, otp), /redirect \/shops\/a$/);
+    assert.deepEqual(calls.at(-3), ['POST', internalLogin, expectedOtp, null]);
+    assert.equal(cookie.value, 'existing-owner');
+
+    process.env.INTEGRATION_ACCESS_MODE = 'on-prem';
+    reply = path => {
+      if (path === '/api/v1/auth/login') return Response.json({ access_token: 'synthetic', expires_in: 300 });
+      assert.equal(path, prefix);
+      return Response.json([]);
+    };
+    await assert.rejects(actions.login({}, otp), /redirect \/$/);
+    assert.deepEqual(calls.at(-2), ['POST', '/api/v1/auth/login', expectedOtp, null]);
+  });
+
+  await t.test('first OTP sign-in requires approved documents for both actions and respects a Core refusal', async task => {
+    const config = ['SAAS_LEGAL_MODE', 'SELLER_LEGAL_NOTICES', 'INTEGRATION_ACCESS_MODE'];
+    const old = config.map(key => process.env[key]);
+    task.after(() => config.forEach((key, index) => {
+      if (old[index] === undefined) delete process.env[key];
+      else process.env[key] = old[index];
+    }));
+    process.env.SAAS_LEGAL_MODE = 'required';
+    process.env.INTEGRATION_ACCESS_MODE = 'saas';
+    const email = 'first-seller@example.invalid';
+    const credentials = form({ email, credential: '0456', mode: 'password' });
+    const documents = Object.fromEntries(['offer', 'processing', 'tariffs', 'privacy', 'ai']
+      .map(key => [key, 'https://docs.example.invalid/' + key]));
+    const approved = JSON.stringify({ approved: true, version: 'test-a', ...documents });
+    const before = calls.length;
+    const previousCookie = cookie;
+    let coreAllowsEnrollment = false;
+    reply = path => {
+      if (path === '/api/v1/auth/signup') return Response.json({ status: 'ok' });
+      if (path === '/api/v1/auth/login') return coreAllowsEnrollment ?
+        Response.json({ access_token: 'first-session', expires_in: 300 }) : new Response(null, { status: 401 });
+      assert.equal(path, prefix);
+      return Response.json([]);
+    };
+    delete process.env.SELLER_LEGAL_NOTICES;
+    assert.match((await actions.emailCode('enroll', {}, credentials)).message, /Регистрация по коду недоступна/);
+    assert.match((await actions.loginForEnrollment({}, credentials)).message, /Регистрация по коду недоступна/);
+    assert.equal(calls.length, before);
+    process.env.SELLER_LEGAL_NOTICES = approved;
+    assert.match((await actions.emailCode('enroll', {}, credentials)).message, /Если первый вход/);
+    assert.deepEqual(calls.at(-1), ['POST', '/api/v1/auth/signup', JSON.stringify({ email }), null]);
+    assert.match((await actions.loginForEnrollment({}, credentials)).message, /проверьте данные/);
+    assert.deepEqual(calls.at(-1), ['POST', '/api/v1/auth/login', JSON.stringify({ email, otp_code: '0456' }), null]);
+    assert.equal(cookie, previousCookie);
+    delete process.env.SELLER_LEGAL_NOTICES;
+    assert.match((await actions.loginForEnrollment({}, credentials)).message, /Регистрация по коду недоступна/);
+    assert.equal(calls.length, before + 2);
+    process.env.SELLER_LEGAL_NOTICES = approved;
+    coreAllowsEnrollment = true;
+    await assert.rejects(actions.loginForEnrollment({}, credentials), /redirect \/$/);
+    assert.equal(cookie.value, 'first-session');
+    assert.deepEqual(calls.slice(before).map(call => call[1]),
+      ['/api/v1/auth/signup', '/api/v1/auth/login', '/api/v1/auth/login', prefix]);
   });
 
   await t.test('a confirmed restriction blocks new MCP grants on a stale form and preserves revocation', async task => {

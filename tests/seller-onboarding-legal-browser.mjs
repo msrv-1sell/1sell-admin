@@ -5,10 +5,17 @@ import { withLocalBrowser } from './local-browser.mjs';
 
 const scenario = process.argv[2] ?? 'required';
 const otpOnly = scenario === 'existing-otp';
+const approvedEnrollment = scenario === 'approved-enrollment';
 const base = '/seller/onboarding';
 const loginCodePath = '/internal/v1/seller/login-code';
+const existingLoginPath = '/internal/v1/seller/login';
 const ownerEmail = 'owner@example.invalid';
 const loginCode = '0123';
+const enrollmentCode = '0456';
+const invitedStaffCode = '0789';
+const firstOwner = 'first-owner@example.invalid';
+const invitedStaff = 'invited-staff@example.invalid';
+const invitation = 'i'.repeat(43);
 const documents = Object.fromEntries(['offer', 'processing', 'tariffs', 'privacy', 'ai']
   .map(id => [id, 'https://docs.example.invalid/' + id]));
 const version = 'TEST-A';
@@ -28,18 +35,21 @@ let receipt;
 let boundCode;
 let stores = 0;
 const restoredCode = '012345';
-const authEndpoint = path => path.startsWith('/auth/');
+const authEndpoint = path => path.startsWith('/auth/') || path === loginCodePath || path === existingLoginPath;
 const contact = 'https://operator.example.invalid/appeal';
 let restrictionStatus = 200;
 let restrictionActive = true;
 let loginCodeRequested = false;
+let coreAllowsEnrollment = false;
+let enrollmentEmail;
+let invitationAccepted = false;
 let hasMcpGrant = true;
 delete process.env.INTEGRATION_ACCESS_MODE;
 delete process.env.SELLER_LEGAL_CONTACT_URL;
 process.env.SAAS_LEGAL_MODE = scenario === 'pilot' ? 'pilot' : scenario === 'unknown' ? 'unexpected' : 'required';
 if (scenario === 'invalid') process.env.SELLER_LEGAL_NOTICES = JSON.stringify({ ...published, version: 'ru-2026-12-15.2' });
 else if (scenario === 'unknown') process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
-else if (scenario === 'required' || scenario === 'operator') process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
+else if (scenario === 'required' || scenario === 'operator' || approvedEnrollment) process.env.SELLER_LEGAL_NOTICES = JSON.stringify(published);
 else delete process.env.SELLER_LEGAL_NOTICES;
 if (scenario === 'operator') process.env.SELLER_LEGAL_CONTACT_URL = contact;
 
@@ -53,7 +63,7 @@ const stub = createServer(async (req, res) => {
   for await (const part of req) parts.push(part);
   const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
   calls.push({ path, method, body, token });
-  if (path === '/meta/auth-config') return reply(200, { auth_mode: otpOnly ? 'otp' : 'otp+password' });
+  if (path === '/meta/auth-config') return reply(200, { auth_mode: otpOnly || approvedEnrollment ? 'otp' : 'otp+password' });
   if (path === loginCodePath) {
     assert.equal(method, 'POST');
     assert.equal(token, undefined);
@@ -61,12 +71,31 @@ const stub = createServer(async (req, res) => {
     if (body.email === ownerEmail) loginCodeRequested = true;
     return reply(202, { status: 'accepted' });
   }
+  if (path === existingLoginPath) {
+    assert.equal(method, 'POST');
+    assert.equal(token, undefined);
+    assert.deepEqual(Object.keys(body), ['email', 'otp_code']);
+    if (!loginCodeRequested || body.email !== ownerEmail || body.otp_code !== loginCode) return reply(401, {});
+    return reply(200, { access_token: 'owner-a', expires_in: 300 });
+  }
+  if (path === '/auth/signup' && approvedEnrollment) {
+    if (coreAllowsEnrollment && [firstOwner, invitedStaff].includes(body.email)) enrollmentEmail = body.email;
+    return reply(200, { status: 'ok' });
+  }
   if (path === '/auth/login') {
-    if (otpOnly && (!loginCodeRequested || body.email !== ownerEmail || body.otp_code !== loginCode)) return reply(401, {});
+    if (approvedEnrollment) {
+      const code = body.email === invitedStaff ? invitedStaffCode : enrollmentCode;
+      if (!coreAllowsEnrollment || body.email !== enrollmentEmail || body.otp_code !== code) return reply(401, {});
+      enrollmentEmail = undefined;
+      return reply(200, { access_token: body.email === firstOwner ? 'owner-a' : 'invited-staff', expires_in: 300 });
+    }
     return reply(200, { access_token: 'owner-a', expires_in: 300 });
   }
   if (path === base) return reply(200, { domain });
-  if (path === '/seller/shops') return reply(200, owner && (receipt || otpOnly) ? [shop] : []);
+  if (path === '/seller/shops') {
+    if (token === 'Bearer invited-staff' && invitationAccepted) return reply(200, [{ ...shop, role: 'staff' }]);
+    return reply(200, owner && (receipt || otpOnly) ? [shop] : []);
+  }
   if (path === base + '/legal') {
     if (!token) return reply(401, {});
     if (oldCore) return reply(404, {});
@@ -102,6 +131,10 @@ const stub = createServer(async (req, res) => {
   if (path === '/seller/shops/a/access') {
     if (otpOnly && req.url.includes('operation=data.export') && !owner) return reply(403, {});
     return token ? reply(200, owner ? shop : { ...shop, role: 'staff' }) : reply(401, {});
+  }
+  if (path === '/seller/shops/a/invitations/accept' && token === 'Bearer invited-staff' && body.token === invitation) {
+    invitationAccepted = true;
+    return reply(200, { ...shop, role: 'staff' });
   }
   if (path === '/seller/shops/a/orders/export') return reply(owner ? 200 : 403, {
     orders: [{ id: 'existing-fixture-order', channel: 'web' }], next_offset: null,
@@ -157,12 +190,16 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
       await requestCode.waitFor();
       assert.equal(await button('Войти по паролю').count(), 0);
       assert.equal(await page.getByText('Зарегистрироваться', { exact: true }).count(), 0);
-      assert.equal(await page.getByText('Подтвердить почту для приглашения').count(), 0);
+      assert.equal(await page.getByText('Регистрация и первый вход по коду').count(), 0);
       await page.getByLabel('Почта', { exact: true }).first().fill(email);
       await requestCode.click();
       await attach(notice);
       if (email !== ownerEmail) await open('/');
     }
+    await page.getByLabel('Почта', { exact: true }).last().fill(ownerEmail);
+    await page.getByLabel('Код', { exact: true }).fill(enrollmentCode);
+    await submit('Войти по коду');
+    await attach('Войдите снова или проверьте данные для входа.');
     await page.getByLabel('Почта', { exact: true }).last().fill(ownerEmail);
     await page.getByLabel('Код', { exact: true }).fill(loginCode);
     await submit('Войти по коду');
@@ -177,10 +214,55 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     await submit('Выйти');
     await requestCode.waitFor();
     assert.equal((await orderExport())[0], 401);
-    assert.deepEqual(calls.filter(call => authEndpoint(call.path) || call.path === loginCodePath).map(call => call.path),
-      [loginCodePath, loginCodePath, '/auth/login']);
+    assert.deepEqual(calls.filter(call => authEndpoint(call.path)).map(call => call.path),
+      [loginCodePath, loginCodePath, existingLoginPath, existingLoginPath]);
     assert.ok(!calls.some(call => call.method === 'POST' && call.path.startsWith(base)));
     console.log('Chromium 390: existing OTP-only owner signs in with registration closed, exports an earlier order and loses access at logout');
+    return;
+  }
+  if (approvedEnrollment) {
+    const section = page.locator('details').filter({ hasText: 'Регистрация и первый вход по коду' });
+    const openEnrollment = () => section.locator('summary').click();
+    const requestCode = button('Запросить код для первого входа');
+    const begin = button('Продолжить первый вход');
+    const requestEnrollment = async email => {
+      await section.getByLabel('Почта', { exact: true }).first().fill(email);
+      await requestCode.click();
+      await attach('Если первый вход для этого адреса доступен, письмо с кодом придёт на почту.');
+    };
+    const completeEnrollment = async (email, code = enrollmentCode) => {
+      await section.getByLabel('Почта', { exact: true }).last().fill(email);
+      await section.getByLabel('Код для первого входа', { exact: true }).fill(code);
+      await begin.click();
+    };
+    await openEnrollment();
+    await requestEnrollment(firstOwner);
+    await completeEnrollment(firstOwner);
+    await attach('Войдите снова или проверьте данные для входа.');
+    assert.equal(await button('Выйти').count(), 0);
+    assert.deepEqual(calls.filter(call => authEndpoint(call.path)).map(call => call.path), ['/auth/signup', '/auth/login']);
+
+    coreAllowsEnrollment = true;
+    await open('/');
+    await openEnrollment();
+    await requestEnrollment(firstOwner);
+    await completeEnrollment(firstOwner);
+    await button('Получить код для создания магазина').waitFor();
+    await submit('Выйти');
+    await button('Войти по коду').waitFor();
+
+    await openEnrollment();
+    await requestEnrollment(invitedStaff);
+    await completeEnrollment(invitedStaff, invitedStaffCode);
+    await page.getByLabel('Идентификатор магазина').fill('a');
+    await page.getByLabel('Токен приглашения').fill(invitation);
+    await submit('Принять');
+    await page.waitForURL('**/shops/a');
+    assert.equal(invitationAccepted, true);
+    assert.deepEqual(calls.filter(call => authEndpoint(call.path)).map(call => call.path),
+      ['/auth/signup', '/auth/login', '/auth/signup', '/auth/login', '/auth/signup', '/auth/login']);
+    assert.ok(calls.filter(call => call.path === '/auth/signup').every(call => Object.keys(call.body).join() === 'email'));
+    console.log('Chromium 390: first-owner and invited-staff enrollment, no session on Core refusal, no use of seller-only login routes');
     return;
   }
   await button('Войти по паролю').waitFor();

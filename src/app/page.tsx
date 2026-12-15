@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { ActionForm } from './action-form';
-import { acceptInvitation, createShop, emailCode, login, logout, registerSeller, requestShopCode } from './actions';
+import { acceptInvitation, createShop, emailCode, login, loginForEnrollment, logout, registerSeller, requestShopCode } from './actions';
 import { accessCookie, core, failure, seller, sellerOnboarding, shopHref, type Shop } from './core';
 import { SellerLegalLinks } from './seller-legal-links';
 import { RequiredShopForm } from './required-shop-form';
@@ -77,11 +77,23 @@ export default async function HomePage() {
           <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
           <label>Код <input name="credential" inputMode="numeric" pattern="[0-9]{4}" autoComplete="one-time-code" required /></label>
         </ActionForm>
-        {policy.allowed && <details>
+        {policy.mode === 'pilot' && <details>
           <summary>Подтвердить почту для приглашения</summary>
           <ActionForm action={emailCode.bind(null, 'confirm')} submit="Подтвердить почту">
             <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
             <label>Код из письма <input name="code" inputMode="numeric" pattern="[0-9]{4}" required /></label>
+          </ActionForm>
+        </details>}
+        {policy.mode === 'required' && policy.allowed && <details>
+          <summary>Регистрация и первый вход по коду</summary>
+          <p>Если вы открываете первый магазин или получили приглашение, запросите код в этом разделе.</p>
+          <ActionForm action={emailCode.bind(null, 'enroll')} submit="Запросить код для первого входа">
+            <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
+          </ActionForm>
+          <ActionForm action={loginForEnrollment} submit="Продолжить первый вход">
+            <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
+            <label>Код для первого входа <input name="credential" inputMode="numeric" pattern="[0-9]{4}"
+              autoComplete="one-time-code" required /></label>
           </ActionForm>
         </details>}
       </>}

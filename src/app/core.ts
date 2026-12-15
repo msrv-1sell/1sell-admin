@@ -109,6 +109,14 @@ export async function requestExistingSellerLoginCode(email: string) {
   if (response.status !== 202) throw new CoreError(503);
 }
 
+export async function loginExistingSeller(email: string, otpCode: string) {
+  const response = await fetchCore('/internal/v1/seller/login', {
+    method: 'POST', body: { email, otp_code: otpCode },
+  });
+  if (!response.ok) throw new CoreError(response.status === 404 || response.status === 405 ? 503 : response.status);
+  return await response.json() as { access_token: string; expires_in: number };
+}
+
 export async function core<T>(path: string, options?: CoreOptions): Promise<T> {
   const response = await coreResponse(path, options);
   if (!response.ok) throw new CoreError(response.status);
