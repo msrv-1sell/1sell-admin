@@ -7,8 +7,8 @@ English · [Русский](README.ru.md)
 | Repository | Role |
 | --- | --- |
 | `1sell-admin` | Seller dashboard and server-side gateway |
-| [1sell Core](https://github.com/msrv-tech/1sell-core) | Commerce API, data storage, authentication and authorization |
-| [1sell Storefront](https://github.com/msrv-tech/1sell-storefront) | Buyer-facing catalog, cart and checkout |
+| [1sell Core](https://github.com/msrv-1sell/1sell-core) | Commerce API, data storage, authentication and authorization |
+| [1sell Storefront](https://github.com/msrv-1sell/1sell-storefront) | Buyer-facing catalog, cart and checkout |
 
 ## Self-hosting and SaaS
 
@@ -20,10 +20,10 @@ The application defaults to Russian. The Integrations catalog, supported checkou
 
 ## Start locally
 
-You need Git, Node.js 24 and npm for the dashboard. The commands below use a POSIX shell. For a fresh Core instance, use Docker with the Compose plugin. If you already have a compatible local Core, skip its startup commands. Keep the development services and the Core operator panel on a trusted local network. See the [Core setup guide](https://github.com/msrv-tech/1sell-core#run-locally) for server configuration.
+You need Git, Node.js 24 and npm for the dashboard. The commands below use a POSIX shell. For a fresh Core instance, use Docker with the Compose plugin. If you already have a compatible local Core, skip its startup commands. Keep the development services and the Core operator panel on a trusted local network. See the [Core setup guide](https://github.com/msrv-1sell/1sell-core#run-locally) for server configuration.
 
 ```sh
-git clone https://github.com/msrv-tech/1sell-core.git
+git clone https://github.com/msrv-1sell/1sell-core.git
 cd 1sell-core
 cp .env.example .env
 docker compose up -d --build app
@@ -41,7 +41,7 @@ docker compose up -d --build celery-worker celery-beat
 Open another terminal in the parent directory where you cloned Core.
 
 ```sh
-git clone https://github.com/msrv-tech/1sell-admin.git
+git clone https://github.com/msrv-1sell/1sell-admin.git
 cd 1sell-admin
 npm ci
 CORE_BASE_URL=http://localhost:8000 npm run dev
@@ -55,10 +55,10 @@ Use these steps to give a test account owner access.
 2. Sign in to the dashboard with that confirmed address. In the email-code flow, use **Confirm email for invitation** (**Подтвердить почту для приглашения**) first if needed. Request a fresh sign-in code after confirming the address.
 3. Use **Accept invitation** (**Принять приглашение**) and enter the shop ID and the invitation token supplied by the Core operator. An account with no active seller membership will see an empty shop list.
 
-To run the [buyer storefront](https://github.com/msrv-tech/1sell-storefront) against the same Core, use another terminal in the parent directory.
+To run the [buyer storefront](https://github.com/msrv-1sell/1sell-storefront) against the same Core, use another terminal in the parent directory.
 
 ```sh
-git clone https://github.com/msrv-tech/1sell-storefront.git
+git clone https://github.com/msrv-1sell/1sell-storefront.git
 cd 1sell-storefront
 npm ci
 CORE_API_BASE_URL=http://localhost:8000/api/v1 npm run dev
