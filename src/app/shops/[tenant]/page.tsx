@@ -12,6 +12,7 @@ import { SyncDetailSearch } from '../../sync-detail-search';
 import { parseSyncFilters, selectSyncDetail, syncDetailOperations, syncFilterNames, type SyncDetail, type SyncSearchParams } from '../../sync-detail-data';
 import { changeShop, logout } from '../../actions';
 import { readSellerOnboardingLegal, readSellerRestriction, sellerLegalPolicy } from '../../seller-onboarding-legal';
+import { canIssueSellerMcp } from '../../seller-onboarding-legal-data';
 import { SellerServiceRights } from '../../seller-service-rights';
 import {
   catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannels, ordersQuery,
@@ -147,7 +148,8 @@ export default async function ShopPage({ params, searchParams }: {
       {legalMode === 'required' && <SellerServiceRights restriction={restriction}
         exportHref={orders && allowed('data.export') ? '#orders' : undefined} />}
       {allowed('appearance.read') && <p><Link href={`${shopHref(tenant)}/appearance`}>Оформление витрины</Link></p>}
-      <SellerAgentPanel tenant={tenant} manageRetries={canManageSyncRetries(shop)} orderNames={names} />
+      <SellerAgentPanel tenant={tenant} manageRetries={canManageSyncRetries(shop)} orderNames={names}
+        allowMcpIssue={canIssueSellerMcp(legalMode, restriction)} />
       {(orders || sync || canReadPaymentDiscrepancies) && <nav aria-label="Работа с заказами">
         {orders && <Link href="#orders">Заказы</Link>}
         {sync && <Link href="#marketplace-imports">Синхронизации</Link>}

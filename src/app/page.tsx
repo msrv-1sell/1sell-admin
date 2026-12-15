@@ -33,7 +33,8 @@ export default async function HomePage() {
       <SellerLegalLinks />
       {error && <p role="alert">{error}</p>}
       {!token && !policy.allowed && <p role="status">
-        Регистрация и получение нового кода недоступны до настройки документов сервиса.
+        {policy.mode === 'required' ? 'Новая регистрация недоступна до настройки документов сервиса.' :
+          'Регистрация и получение нового кода недоступны до настройки документов сервиса.'}
       </p>}
       {token && <form action={logout}><button>Выйти</button></form>}
       {shops && <>
@@ -67,7 +68,8 @@ export default async function HomePage() {
       {token && shops && policy.mode === 'required' && <SellerServiceRights />}
       {(mode === 'otp' || mode === 'otp+password') && <>
         <h2>Вход по коду из письма</h2>
-        {policy.allowed && <ActionForm action={emailCode.bind(null, 'send')} submit="Запросить код">
+        {(policy.allowed || policy.mode === 'required') && <ActionForm action={emailCode.bind(null, 'send')}
+          submit={policy.mode === 'required' ? 'Запросить код для входа' : 'Запросить код'}>
           <label>Почта <input type="email" name="email" autoComplete="email" required /></label>
         </ActionForm>}
         <ActionForm action={login} submit="Войти по коду">

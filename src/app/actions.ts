@@ -12,9 +12,9 @@ import { navigationTargets, type NavigationTarget } from './appearance-data';
 import { isAiPackOffer, positiveDecimal, type AiPackInvoice, type AiPackOffer } from './hosting-data';
 import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
-import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
-import { checkLegalOnboarding, sellerLegalPolicy } from './seller-onboarding-legal';
-import { hasSellerLegalConfirmations, legalChanged, legalUnavailable, paidInvoicesUnavailable, readLegalSnapshot, sellerLegalAcceptance, sellerLegalError } from './seller-onboarding-legal-data';
+import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, requestExistingSellerLoginCode, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
+import { checkLegalOnboarding, readSellerRestriction, sellerLegalPolicy } from './seller-onboarding-legal';
+import { canIssueSellerMcp, hasSellerLegalConfirmations, legalChanged, legalUnavailable, paidInvoicesUnavailable, readLegalSnapshot, sellerLegalAcceptance, sellerLegalError } from './seller-onboarding-legal-data';
 
 export type FormResult = {
   message: string;
@@ -57,6 +57,9 @@ export async function changeAgentAccess(tenant: string, operation: 'settings' | 
       return { message: 'Настройки доступа сохранены для кабинета и MCP.' };
     }
     if (operation === 'issue') {
+      const { mode } = sellerLegalPolicy();
+      const restriction = mode === 'required' ? await readSellerRestriction(tenant, token) : undefined;
+      if (!canIssueSellerMcp(mode, restriction)) throw new CoreError(403);
       const grant = await core<{ token: string }>(`${base}/mcp-grants`, { method: 'POST', token, body: { blocks } });
       revalidatePath(shopHref(tenant));
       return { message: 'Токен MCP действует 8 часов. Скопируйте его при выдаче.', secret: grant.token };
@@ -172,9 +175,15 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
 }
 
 export async function emailCode(action: 'send' | 'confirm', _: FormResult, data: FormData): Promise<FormResult> {
-  if (!sellerLegalPolicy().allowed) return { message: 'Запрос и подтверждение кода недоступны до настройки документов сервиса.' };
+  const policy = sellerLegalPolicy();
+  const existingLogin = action === 'send' && policy.mode === 'required';
+  if (!policy.allowed && !existingLogin) return { message: 'Запрос и подтверждение кода недоступны до настройки документов сервиса.' };
   try {
     const email = field(data, 'email', 254);
+    if (existingLogin) {
+      await requestExistingSellerLoginCode(email);
+      return { message: 'Если для этого адреса доступен вход по коду, письмо придёт на почту.' };
+    }
     if (action === 'send') {
       await core('/auth/signup', { method: 'POST', body: { email } });
       return { message: 'Запрос кода принят. Проверьте почту.' };

@@ -78,7 +78,7 @@ export function failure(error: unknown) {
 
 type CoreOptions = { method?: string; body?: object; token?: string; timeout?: number };
 
-export async function coreResponse(
+async function fetchCore(
   path: string,
   { method = 'GET', body, token, timeout = 10000 }: CoreOptions = {},
 ): Promise<Response> {
@@ -88,7 +88,7 @@ export async function coreResponse(
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const multipart = body instanceof FormData;
   if (body && !multipart) headers.set('Content-Type', 'application/json');
-  return fetch(`${base.replace(/\/$/, '')}/api/v1${path}`, {
+  return fetch(`${base.replace(/\/$/, '')}${path}`, {
     method,
     headers,
     body: multipart ? body : body && JSON.stringify(body),
@@ -96,6 +96,17 @@ export async function coreResponse(
     redirect: 'error',
     signal: AbortSignal.timeout(timeout),
   });
+}
+
+export function coreResponse(path: string, options?: CoreOptions) {
+  return fetchCore(`/api/v1${path}`, options);
+}
+
+export async function requestExistingSellerLoginCode(email: string) {
+  const response = await fetchCore('/internal/v1/seller/login-code', {
+    method: 'POST', body: { email },
+  });
+  if (response.status !== 202) throw new CoreError(503);
 }
 
 export async function core<T>(path: string, options?: CoreOptions): Promise<T> {

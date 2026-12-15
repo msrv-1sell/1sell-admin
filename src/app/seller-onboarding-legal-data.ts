@@ -22,6 +22,10 @@ export function sellerLegalMode(mode: string | undefined, integrationMode: strin
   return mode === 'required' ? 'required' : 'blocked';
 }
 
+export function canIssueSellerMcp(mode: ReturnType<typeof sellerLegalMode>, restriction?: SellerRestriction) {
+  return mode !== 'blocked' && restriction?.kind !== 'active';
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
 }

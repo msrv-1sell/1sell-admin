@@ -9,8 +9,8 @@ import { SyncRetryPanel } from './sync-retry-panel';
 
 const date = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 
-export async function SellerAgentPanel({ tenant, manageRetries, orderNames }: {
-  tenant: string; manageRetries: boolean; orderNames: Record<string, string>;
+export async function SellerAgentPanel({ tenant, manageRetries, orderNames, allowMcpIssue }: {
+  tenant: string; manageRetries: boolean; orderNames: Record<string, string>; allowMcpIssue: boolean;
 }) {
   const base = `${shopApi(tenant)}/assistant`;
   const token = await sellerToken();
@@ -22,6 +22,8 @@ export async function SellerAgentPanel({ tenant, manageRetries, orderNames }: {
   const journal = canUseRetries ? await readSyncRetries(tenant, token)
     .then((records): SyncRetryResult => ({ records }), error => syncRetryFailure(error, 'list')) : null;
   const configurableBlocks = (Object.keys(agentBlocks) as AgentBlock[]).filter(block => block !== 'sync_retry' || manageRetries);
+  const canConnectMcp = allowMcpIssue && !('error' in settings) && settings.available.length > 0;
+  const activeGrants = Array.isArray(grants) ? grants : [];
   return <section id="seller-assistant" aria-labelledby="seller-assistant-title">
     <h2 id="seller-assistant-title">Помощник продавца</h2>
     {'error' in settings ? <p role="alert">{settings.error}</p> : <>
@@ -38,15 +40,17 @@ export async function SellerAgentPanel({ tenant, manageRetries, orderNames }: {
       {journal && <SyncRetryPanel key={JSON.stringify([tenant, Array.isArray(grants) ? grants.length : null, journal])}
         tenant={tenant} initial={journal} />}
       {!settings.available.length && <p>Владелец магазина может включить блоки в разделе «Доступ ИИ».</p>}
-      {(settings.available.length > 0 || (Array.isArray(grants) && grants.length > 0)) && <details>
-        <summary>Подключение MCP</summary>
-        <p>Адрес сервера <code>https://seller.1sell.ru/mcp</code></p>
-        {settings.available.length > 0 && <ActionForm action={changeAgentAccess.bind(null, tenant, 'issue')} submit="Выдать токен MCP">
-          <AgentBlockFields key={`${tenant}:${settings.available.join(',')}:${Array.isArray(grants) ? grants.length : 0}`}
-            blocks={settings.available.filter(block => block !== 'sync_retry' || canUseRetries)} />
-        </ActionForm>}
-        {Array.isArray(grants) && grants.length > 0 && <ul aria-label="Активные токены MCP">
-          {grants.map(grant => <li key={grant.id}>
+      {(canConnectMcp || activeGrants.length > 0) && <details>
+        <summary>{canConnectMcp ? 'Подключение MCP' : 'Токены MCP'}</summary>
+        {canConnectMcp && <>
+          <p>Адрес сервера <code>https://seller.1sell.ru/mcp</code></p>
+          <ActionForm action={changeAgentAccess.bind(null, tenant, 'issue')} submit="Выдать токен MCP">
+            <AgentBlockFields key={`${tenant}:${settings.available.join(',')}:${activeGrants.length}`}
+              blocks={settings.available.filter(block => block !== 'sync_retry' || canUseRetries)} />
+          </ActionForm>
+        </>}
+        {activeGrants.length > 0 && <ul aria-label="Активные токены MCP">
+          {activeGrants.map(grant => <li key={grant.id}>
             <p>{grant.blocks.map(block => agentBlocks[block]).join(', ')} · до {date.format(new Date(grant.expires_at))} UTC</p>
             <ActionForm action={changeAgentAccess.bind(null, tenant, 'revoke')} submit="Отозвать токен MCP">
               <input type="hidden" name="grant" value={grant.id} />

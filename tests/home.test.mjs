@@ -354,7 +354,7 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
       legal_hostname: manifest.hostname, accept_offer: 'true', accept_processing: 'true', name: 'test', code: '012345' });
     const before = calls.length;
     assert.match((await actions.registerSeller({}, credentials)).message, /Регистрация недоступна/);
-    assert.match((await actions.emailCode('send', {}, credentials)).message, /кода недоступны/);
+    assert.match((await actions.emailCode('confirm', {}, credentials)).message, /кода недоступны/);
     assert.equal((await actions.requestShopCode({}, transfer)).legalReload, true);
     assert.equal((await actions.createShop({}, transfer)).legalReload, true);
     assert.equal(calls.length, before);
@@ -396,6 +396,86 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     transfer.set('code', '012345');
     await assert.rejects(actions.createShop({}, transfer), /redirect \/shops\/a/);
     assert.deepEqual(JSON.parse(calls.at(-1)[2]), { name: 'test', slug: manifest.slug, code: '012345', legal: acceptance });
+  });
+
+  await t.test('OTP sign-in uses the internal seller route in required and preserves the pilot and Community flows', async task => {
+    const config = ['SAAS_LEGAL_MODE', 'SELLER_LEGAL_NOTICES', 'INTEGRATION_ACCESS_MODE'];
+    const old = config.map(key => process.env[key]);
+    task.after(() => config.forEach((key, index) => {
+      if (old[index] === undefined) delete process.env[key];
+      else process.env[key] = old[index];
+    }));
+    process.env.SAAS_LEGAL_MODE = 'required';
+    process.env.INTEGRATION_ACCESS_MODE = 'saas';
+    delete process.env.SELLER_LEGAL_NOTICES;
+    const internal = '/internal/v1/seller/login-code';
+    const before = calls.length;
+    let status = 202;
+    reply = path => {
+      assert.equal(path, internal);
+      return Response.json({ status: 'accepted' }, { status });
+    };
+    const results = [];
+    for (const email of ['owner@example.invalid', 'unknown@example.invalid']) {
+      results.push(await actions.emailCode('send', {}, form({ email, ignored: 'unused' })));
+      assert.deepEqual(calls.at(-1), ['POST', internal, JSON.stringify({ email }), null]);
+    }
+    assert.deepEqual(results[0], results[1]);
+    assert.match(results[0].message, /Если для этого адреса/);
+    for (status of [404, 503]) {
+      assert.equal((await actions.emailCode('send', {}, credentials)).message, 'Сервис временно недоступен.');
+    }
+    assert.deepEqual(calls.slice(before).map(call => call[1]), Array(4).fill(internal));
+    process.env.SAAS_LEGAL_MODE = 'unexpected';
+    assert.match((await actions.emailCode('send', {}, credentials)).message, /кода недоступны/);
+    assert.equal(calls.length, before + 4);
+    reply = path => {
+      assert.equal(path, '/api/v1/auth/signup');
+      return Response.json({ status: 'ok' });
+    };
+    process.env.SAAS_LEGAL_MODE = 'pilot';
+    assert.match((await actions.emailCode('send', {}, credentials)).message, /Запрос кода принят/);
+    process.env.SAAS_LEGAL_MODE = 'required';
+    process.env.INTEGRATION_ACCESS_MODE = 'on-prem';
+    assert.match((await actions.emailCode('send', {}, credentials)).message, /Запрос кода принят/);
+    assert.deepEqual(calls.slice(-2).map(call => call[1]), Array(2).fill('/api/v1/auth/signup'));
+  });
+
+  await t.test('a confirmed restriction blocks new MCP grants on a stale form and preserves revocation', async task => {
+    const mode = process.env.SAAS_LEGAL_MODE;
+    task.after(() => {
+      if (mode === undefined) delete process.env.SAAS_LEGAL_MODE;
+      else process.env.SAAS_LEGAL_MODE = mode;
+    });
+    process.env.SAAS_LEGAL_MODE = 'required';
+    const base = `${prefix}/a`;
+    const grant = '5e879e91-f579-49ca-a19b-ec92218b4b06';
+    let restricted = true;
+    let decisionVisible = true;
+    reply = path => {
+      if (path === base + '/legal/restriction') {
+        if (!decisionVisible) return new Response(null, { status: 403 });
+        return Response.json(restricted ?
+          { restricted: true, scope: 'store', reason: 'policy_review', decided_at: '2026-01-01T10:00:00Z', review_at: '2026-01-02T10:00:00Z' } :
+          { restricted: false, scope: null, reason: null, decided_at: null, review_at: null });
+      }
+      if (path === base + '/assistant/mcp-grants') return restricted ? new Response(null, { status: 403 }) :
+        Response.json({ token: 'synthetic-grant' }, { status: 201 });
+      if (path === base + '/assistant/mcp-grants/' + grant) return new Response(null, { status: 204 });
+      throw new Error('unexpected path ' + path);
+    };
+    const before = calls.length;
+    assert.deepEqual(await actions.changeAgentAccess('a', 'issue', {}, form({ blocks: 'orders' })), { message: 'Доступ запрещён.' });
+    assert.deepEqual(calls.slice(before).map(call => call.slice(0, 2)), [['GET', base + '/legal/restriction']]);
+    assert.equal((await actions.changeAgentAccess('a', 'revoke', {}, form({ grant }))).message, 'Доступ MCP отозван.');
+    assert.deepEqual(calls.at(-1).slice(0, 2), ['DELETE', base + '/assistant/mcp-grants/' + grant]);
+    decisionVisible = false;
+    assert.deepEqual(await actions.changeAgentAccess('a', 'issue', {}, form({ blocks: 'orders' })), { message: 'Доступ запрещён.' });
+    assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', base + '/assistant/mcp-grants']);
+    decisionVisible = true;
+    restricted = false;
+    assert.equal((await actions.changeAgentAccess('a', 'issue', {}, form({ blocks: 'orders' }))).secret, 'synthetic-grant');
+    assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', base + '/assistant/mcp-grants']);
   });
 
   await t.test('required billing rejects old invoice submissions before sending any creation request', async task => {

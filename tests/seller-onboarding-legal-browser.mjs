@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { withLocalBrowser } from './local-browser.mjs';
 
 const scenario = process.argv[2] ?? 'required';
+const otpOnly = scenario === 'existing-otp';
 const base = '/seller/onboarding';
+const loginCodePath = '/internal/v1/seller/login-code';
+const ownerEmail = 'owner@example.invalid';
+const loginCode = '0123';
 const documents = Object.fromEntries(['offer', 'processing', 'tariffs', 'privacy', 'ai']
   .map(id => [id, 'https://docs.example.invalid/' + id]));
 const version = 'TEST-A';
@@ -28,6 +32,8 @@ const authEndpoint = path => path.startsWith('/auth/');
 const contact = 'https://operator.example.invalid/appeal';
 let restrictionStatus = 200;
 let restrictionActive = true;
+let loginCodeRequested = false;
+let hasMcpGrant = true;
 delete process.env.INTEGRATION_ACCESS_MODE;
 delete process.env.SELLER_LEGAL_CONTACT_URL;
 process.env.SAAS_LEGAL_MODE = scenario === 'pilot' ? 'pilot' : scenario === 'unknown' ? 'unexpected' : 'required';
@@ -47,10 +53,20 @@ const stub = createServer(async (req, res) => {
   for await (const part of req) parts.push(part);
   const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
   calls.push({ path, method, body, token });
-  if (path === '/meta/auth-config') return reply(200, { auth_mode: 'otp+password' });
-  if (path === '/auth/login') return reply(200, { access_token: 'owner-a', expires_in: 300 });
+  if (path === '/meta/auth-config') return reply(200, { auth_mode: otpOnly ? 'otp' : 'otp+password' });
+  if (path === loginCodePath) {
+    assert.equal(method, 'POST');
+    assert.equal(token, undefined);
+    assert.deepEqual(Object.keys(body), ['email']);
+    if (body.email === ownerEmail) loginCodeRequested = true;
+    return reply(202, { status: 'accepted' });
+  }
+  if (path === '/auth/login') {
+    if (otpOnly && (!loginCodeRequested || body.email !== ownerEmail || body.otp_code !== loginCode)) return reply(401, {});
+    return reply(200, { access_token: 'owner-a', expires_in: 300 });
+  }
   if (path === base) return reply(200, { domain });
-  if (path === '/seller/shops') return reply(200, owner && receipt ? [shop] : []);
+  if (path === '/seller/shops') return reply(200, owner && (receipt || otpOnly) ? [shop] : []);
   if (path === base + '/legal') {
     if (!token) return reply(401, {});
     if (oldCore) return reply(404, {});
@@ -83,7 +99,13 @@ const stub = createServer(async (req, res) => {
     }
     return reply(201, shop);
   }
-  if (path === '/seller/shops/a/access') return token ? reply(200, owner ? shop : { ...shop, role: 'staff' }) : reply(401, {});
+  if (path === '/seller/shops/a/access') {
+    if (otpOnly && req.url.includes('operation=data.export') && !owner) return reply(403, {});
+    return token ? reply(200, owner ? shop : { ...shop, role: 'staff' }) : reply(401, {});
+  }
+  if (path === '/seller/shops/a/orders/export') return reply(owner ? 200 : 403, {
+    orders: [{ id: 'existing-fixture-order', channel: 'web' }], next_offset: null,
+  });
   if (path === '/seller/shops/b/access') return reply(403, {});
   if (path === '/seller/shops/a/legal/restriction') {
     if (!owner) return reply(403, {});
@@ -95,6 +117,17 @@ const stub = createServer(async (req, res) => {
   if (path === '/seller/shops/a/catalog/detail') return reply(200, { external_id: 'sku', title: 'Тестовый товар',
     description_md: null, specifications: { version: 'a'.repeat(64), values: {}, manual: {} },
     gallery: { version: 'b'.repeat(64), items: [] }, variants: [], next_offset: null });
+  if (scenario === 'operator' && path === '/seller/shops/a/assistant') return reply(200, {
+    enabled: ['orders'], available: ['orders'], can_manage: owner, can_ask: false, can_suggest_appearance: false,
+  });
+  if (scenario === 'operator' && path === '/seller/shops/a/assistant/mcp-grants' && method === 'GET') {
+    return reply(200, owner && hasMcpGrant ?
+      [{ id: '5e879e91-f579-49ca-a19b-ec92218b4b06', blocks: ['orders'], expires_at: '2026-12-15T08:00:00Z' }] : []);
+  }
+  if (scenario === 'operator' && path.startsWith('/seller/shops/a/assistant/mcp-grants/') && method === 'DELETE') {
+    hasMcpGrant = false;
+    return reply(204);
+  }
   if (path.endsWith('/hosting')) return reply(200, {
     plan: 'free', sku_count: 0, sku_limit: 1000, orders_count: 0, orders_limit: 100, agent_orders_count: 0,
     pro_quote: { amount_kopecks: '269000', period_start: '2027-01-31T12:30:00Z', period_end: '2027-02-28T12:30:00Z' },
@@ -117,9 +150,43 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   const invite = page.getByText('Доступ запрещён.', { exact: true });
   await page.setViewportSize({ width: 390, height: 900 });
   await open('/');
+  if (otpOnly) {
+    const requestCode = button('Запросить код для входа');
+    const notice = 'Если для этого адреса доступен вход по коду, письмо придёт на почту.';
+    for (const email of ['unknown@example.invalid', ownerEmail]) {
+      await requestCode.waitFor();
+      assert.equal(await button('Войти по паролю').count(), 0);
+      assert.equal(await page.getByText('Зарегистрироваться', { exact: true }).count(), 0);
+      assert.equal(await page.getByText('Подтвердить почту для приглашения').count(), 0);
+      await page.getByLabel('Почта', { exact: true }).first().fill(email);
+      await requestCode.click();
+      await attach(notice);
+      if (email !== ownerEmail) await open('/');
+    }
+    await page.getByLabel('Почта', { exact: true }).last().fill(ownerEmail);
+    await page.getByLabel('Код', { exact: true }).fill(loginCode);
+    await submit('Войти по коду');
+    await page.waitForURL('**/shops/a');
+    const orderExport = () => page.evaluate(async () => {
+      const response = await fetch('/shops/a/export');
+      return [response.status, await response.json()];
+    });
+    const [status, payload] = await orderExport();
+    assert.equal(status, 200);
+    assert.deepEqual(payload.orders.map(order => order.id), ['existing-fixture-order']);
+    await submit('Выйти');
+    await requestCode.waitFor();
+    assert.equal((await orderExport())[0], 401);
+    assert.deepEqual(calls.filter(call => authEndpoint(call.path) || call.path === loginCodePath).map(call => call.path),
+      [loginCodePath, loginCodePath, '/auth/login']);
+    assert.ok(!calls.some(call => call.method === 'POST' && call.path.startsWith(base)));
+    console.log('Chromium 390: existing OTP-only owner signs in with registration closed, exports an earlier order and loses access at logout');
+    return;
+  }
   await button('Войти по паролю').waitFor();
   if (scenario === 'invalid' || scenario === 'unknown') {
     assert.equal(await button('Запросить код').count(), 0);
+    assert.equal(await button('Запросить код для входа').count(), scenario === 'invalid' ? 1 : 0);
     assert.equal(await page.getByText('Зарегистрироваться', { exact: true }).count(), 0);
     if (scenario === 'invalid') assert.equal(await page.getByRole('navigation', { name: 'Документы сервиса 1sell' }).count(), 0);
     await page.getByLabel('Почта', { exact: true }).last().fill('fixture@example.invalid');
@@ -139,7 +206,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     await open('/');
     await submit('Выйти');
     await button('Войти по паролю').waitFor();
-    console.log(`Chromium: ${scenario} closes registration, OTP and catalog AI, preserving sign-in and logout`);
+    console.log(`Chromium: ${scenario} closes registration and catalog AI, preserving permitted sign-in and logout`);
     return;
   }
 
@@ -165,6 +232,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
       assert.equal(operatorRequests, 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.doesNotMatch(await body.innerText(), /HIDDEN_CLAIMANT/);
+      assert.equal(await page.getByText('Подключение MCP', { exact: true }).count(), 0);
+      await page.getByText('Токены MCP', { exact: true }).click();
+      await button('Отозвать токен MCP').waitFor();
+      assert.equal(await button('Выдать токен MCP').count(), 0);
       const hosting = page.locator('#hosting');
       await hosting.getByText('Новые счета недоступны', { exact: false }).waitFor();
       assert.ok(await hosting.getByText('HISTORY-FIXTURE', { exact: true }).count());
@@ -180,6 +251,19 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     restrictionActive = false;
     await open('/shops/a');
     await attach('По данным сервиса действующего ограничения нет.');
+    await page.getByText('Подключение MCP', { exact: true }).click();
+    const issue = button('Выдать токен MCP');
+    await issue.waitFor();
+    await issue.locator('xpath=ancestor::form').getByRole('checkbox', { name: 'Заказы' }).check();
+    restrictionActive = true;
+    await issue.click();
+    await issue.locator('xpath=ancestor::form').getByRole('status').getByText('Доступ запрещён.').waitFor();
+    assert.ok(!calls.some(call => call.method === 'POST' && call.path.endsWith('/assistant/mcp-grants')));
+    await open('/shops/a');
+    await page.getByText('Токены MCP', { exact: true }).click();
+    await submit('Отозвать токен MCP');
+    await page.getByText('Токены MCP', { exact: true }).waitFor({ state: 'detached' });
+    assert.ok(calls.some(call => call.method === 'DELETE' && call.path.includes('/assistant/mcp-grants/')));
     const reads = calls.filter(call => call.path.endsWith('/legal/restriction')).length;
     await signIn('staff-a');
     await open('/shops/a');
@@ -190,7 +274,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     assert.equal(await page.locator('#seller-service-rights').count(), 0);
     assert.equal(operatorRequests, 0);
     assert.ok(!calls.some(call => call.method === 'POST' && call.path.includes('/hosting/')));
-    console.log('Chromium 390/1440: Core restriction, unknown on error, explicit release, authorized export, private contact and invoice history');
+    console.log('Chromium 390/1440: restriction, release, denied stale MCP issuance, grant revocation, export and invoice history');
     return;
   }
   if (scenario === 'pilot') {

@@ -8,7 +8,7 @@ export function sellerLegalPolicy() {
   const mode = sellerLegalMode(process.env.SAAS_LEGAL_MODE, process.env.INTEGRATION_ACCESS_MODE);
   const parsed = parseSellerLegalNotices(process.env.SELLER_LEGAL_NOTICES);
   const notices = parsed && (mode !== 'required' || isStrictSellerLegalPackage(parsed)) ? parsed : undefined;
-  return { mode, notices, allowed: mode === 'pilot' || (mode === 'required' && !!notices) };
+  return { mode, notices, allowed: mode === 'pilot' || (mode === 'required' && !!notices) } as const;
 }
 
 export function sellerLegalContact() {
