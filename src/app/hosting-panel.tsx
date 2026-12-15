@@ -93,6 +93,10 @@ function PlanComparison({ current }: { current: string }) {
           <div><dt>Заказов в месяц</dt><dd>{plan.orders}</dd></div>
           <div><dt>Токенов в месяц</dt><dd>{plan.tokens}</dd></div>
         </dl>
+        {plan.code === 'free' && <p className="hosting-note">
+          Создание иллюстраций по тексту недоступно даже с пакетами ИИ. Описание и характеристики, анализ фото и обработка
+          копии фото доступны, если действия включены, у вас есть доступ и хватает токенов.
+        </p>}
       </article>)}
     </div>
     <p className="hosting-note">Показаны базовые квоты. Действующие лимиты вашего магазина указаны выше.</p>

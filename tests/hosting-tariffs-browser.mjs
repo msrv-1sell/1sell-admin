@@ -128,6 +128,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     await open('/shops/a');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     for (const plan of ['Free', 'Pro', 'Enterprise']) await comparison.getByRole('heading', { name: plan, exact: true }).waitFor();
+    const free = comparison.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Free', exact: true }) });
+    await free.getByText(/Создание иллюстраций по тексту недоступно даже с пакетами ИИ/).waitFor();
+    await free.getByText(/Описание и характеристики, анализ фото и обработка копии фото/).waitFor();
+    assert.equal(await comparison.getByText(/Создание иллюстраций по тексту недоступно/).count(), 1);
     assert.match(await comparison.innerText(), /1\s000[\s\S]*100[\s\S]*50\s000[\s\S]*100\s000[\s\S]*5\s000[\s\S]*1\s000\s000/);
     assert.match(await hosting.innerText(), /Достигнуто 80% лимита/);
     assert.match(await hosting.innerText(), /Лимит достигнут/);

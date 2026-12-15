@@ -11,7 +11,8 @@ const messages = [400, 401, 403, 404, 409, 413, 422, 429, 502, 503, 504];
 
 async function draftError(upstream: Response) {
   const { status } = upstream;
-  const body: unknown = status === 422 || status === 409 ? await upstream.json().catch(() => undefined) : undefined;
+  const body: unknown = status === 403 || status === 409 || status === 422
+    ? await upstream.json().catch(() => undefined) : undefined;
   const reason = catalogAssistantDraftReason(status, body);
   const safeStatus = messages.includes(status) ? status : 503;
   return Response.json({ error: safeStatus, reason }, { status: safeStatus, headers: responseHeaders });

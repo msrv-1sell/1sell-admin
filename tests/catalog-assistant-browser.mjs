@@ -20,6 +20,9 @@ let providerCalls = 0;
 let budget = 50000;
 let sequence = 1;
 let accessMode = 'ready';
+let plan = 'pro';
+let selfHosted = false;
+let generationOnly = false;
 let lostDraft = false;
 let pendingDraft = false;
 let lostApply = false;
@@ -30,6 +33,8 @@ let description = originalDescription;
 let specifications = { 'Объём': '2 л', 'Цвет': 'Песочный' };
 let photos = [{ id: first, kind: 'image', alt: 'Горшок на светлом фоне' }, { id: second, kind: 'image' }, { id: video, kind: 'video' }];
 const version = () => sequence.toString(16).padStart(64, '0');
+const availableActions = () => (generationOnly ? ['generate'] : actions)
+  .filter(action => action !== 'generate' || selfHosted || plan !== 'free');
 
 const stub = createServer(async (req, res) => {
   const uri = new URL(req.url, 'http://127.0.0.1');
@@ -70,7 +75,9 @@ const stub = createServer(async (req, res) => {
   if (accessMode === 'denied') return send(403, {});
   if (route === '/catalog/assistant') {
     assert.equal(uri.searchParams.get('external_id'), externalId);
-    return send(200, { version: version(), enabled: accessMode !== 'off', actions, photo_ids: [first, second], reservations,
+    const allowed = availableActions();
+    return send(200, { version: version(), enabled: accessMode !== 'off' && allowed.length > 0, actions: allowed,
+      photo_ids: [first, second], reservations: Object.fromEntries(allowed.map(action => [action, reservations[action]])),
       ignored_settings: 'private-model-secret' });
   }
   const chunks = [];
@@ -83,6 +90,9 @@ const stub = createServer(async (req, res) => {
     const prior = attempts.get(body.request_id);
     if (prior && pendingDraft) return send(409, { error: { code: 'catalog_ai_request_pending' } });
     if (prior) return send(200, prior);
+    if (!availableActions().includes(body.action)) return send(403, {
+      error: { code: 'catalog_ai_disabled', message: 'SYNTHETIC_403_DIAGNOSTIC' },
+    });
     if (conflict || body.expected_version !== version()) return send(409, {});
     if (budget < Number(reservations[body.action])) return send(429, { detail: { credentials: 'private-model-secret' } });
     assert.ok(!Object.hasOwn(body, 'photo_url'));
@@ -297,12 +307,100 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(forged, 400);
   assert.equal(writes.length, forgedCount);
 
+  const actionPicker = panel.getByLabel('Действие помощника', { exact: true });
+  const actionValues = () => actionPicker.locator('option').evaluateAll(options => options.map(option => option.value));
+  const refreshProduct = async () => {
+    const request = page.waitForResponse(response => response.request().headers().rsc === '1' &&
+      new URL(response.url()).pathname === '/shops/a/product');
+    await page.evaluate(() => window.next.router.refresh());
+    assert.ok((await request).ok());
+  };
+  const prepareImage = async () => {
+    await choose('generate');
+    await panel.getByLabel('Инструкция', { exact: true }).fill('Подготовьте иллюстрацию товара');
+  };
+  budget = 550000;
+  await open(path);
+  await start();
+  await prepareImage();
+  plan = 'free';
+  await refreshProduct();
+  await actionPicker.locator('option[value="generate"]').waitFor({ state: 'detached' });
+  assert.deepEqual(await actionValues(), ['', 'content', 'analyze', 'edit']);
+  assert.equal(await actionPicker.inputValue(), '');
+  assert.ok(await button('Подготовить черновик').isDisabled());
+  assert.doesNotMatch(await panel.innerText(), /11\s000|по квитанции провайдера/);
+  const beforeBlockedSubmit = writes.length;
+  let cabinetPosts = 0;
+  const countDraftPosts = request => {
+    if (new URL(request.url()).pathname === '/shops/a/product/assistant' && request.method() === 'POST') cabinetPosts++;
+  };
+  page.on('request', countDraftPosts);
+  await panel.locator('form').evaluate(form => form.requestSubmit());
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  page.off('request', countDraftPosts);
+  assert.equal(cabinetPosts, 0);
+  assert.equal(writes.length, beforeBlockedSubmit);
+  await capture('free-actions-390');
+
+  plan = 'enterprise';
+  await refreshProduct();
+  await actionPicker.locator('option[value="generate"]').waitFor({ state: 'attached' });
+  assert.equal(await actionPicker.inputValue(), '');
+  await prepareImage();
+  plan = 'free';
+  const rejected = page.waitForResponse(response => response.status() === 403 &&
+    new URL(response.url()).pathname === '/shops/a/product/assistant');
+  const callsBeforeDenial = providerCalls;
+  await create();
+  assert.deepEqual(await (await rejected).json(), { error: 403, reason: 'action_disabled' });
+  await displayed('Создание иллюстраций по тексту сейчас недоступно для этого магазина.');
+  await actionPicker.locator('option[value="generate"]').waitFor({ state: 'detached' });
+  assert.equal(await actionPicker.inputValue(), '');
+  assert.equal(providerCalls, callsBeforeDenial);
+  assert.equal(budget, 550000);
+  assert.doesNotMatch(await panel.innerText(), /SYNTHETIC_403_DIAGNOSTIC/);
+  await choose('content');
+  await create();
+  await review.waitFor();
+  await button('Отменить черновик').click();
+
+  plan = 'pro';
+  generationOnly = true;
+  await open(path);
+  await start();
+  await prepareImage();
+  await create();
+  await review.getByRole('img', { name: 'Сгенерированная иллюстрация' }).waitFor();
+  const beforeApply = providerCalls;
+  plan = 'free';
+  await refreshProduct();
+  await panel.getByText(/Общий остаток магазина/).waitFor({ state: 'detached' });
+  await review.getByLabel('Добавить изображение в галерею', { exact: true }).check();
+  await apply();
+  await displayed('Выбранные изменения применены к карточке.');
+  assert.equal(providerCalls, beforeApply);
+  assert.equal(photos.length, 5);
+
+  generationOnly = false;
   await signIn('editor-a');
   await open(path);
   await start();
+  assert.deepEqual(await actionValues(), ['content', 'analyze', 'edit']);
+  await choose('edit');
+  await panel.getByRole('radio', { name: 'Фото 1', exact: true }).check();
+  await panel.getByLabel('Инструкция', { exact: true }).fill('Осветлите копию фото');
+  await create();
+  await review.getByRole('img', { name: 'Обработанная копия фото' }).waitFor();
+  await button('Отменить черновик').click();
   assert.doesNotMatch(await panel.innerText(), /Общий остаток магазина/);
   assert.equal(calls.filter(call => call.route === '/hosting' && call.token === 'Bearer editor-a').length, 0);
   assert.doesNotMatch(await page.content(), /private-model-secret|private-provider-draft/);
+  selfHosted = true;
+  await open(path);
+  await start();
+  assert.deepEqual(await actionValues(), actions);
+  selfHosted = false;
   await signIn('reader-a');
   await open(path);
   assert.equal(await panel.count(), 0);
@@ -322,5 +420,5 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(await panel.count(), 0);
   assert.equal(await manual.getByRole('button', { name: 'Добавить характеристику' }).count(), 1);
   assert.deepEqual(errors, []);
-  console.log('Chromium: catalog AI, text, photo analysis, image generation and editing, explicit apply, idempotency, billing, conflicts, legacy Core and manual edit preservation passed');
+  console.log('Chromium: Free, Pro, Enterprise, self-hosted, downgraded selection and 403, paid draft apply, all four catalog actions, permissions, manual edits and legacy Core passed');
 });

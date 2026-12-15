@@ -49,8 +49,8 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
 }) {
   const router = useRouter();
   const [refreshing, refresh] = useTransition();
-  const [kind, setKind] = useState<CatalogAssistantAction>(state.actions[0] ?? 'content');
-  const [fields, setFields] = useState<CatalogAssistantField[]>(kind === 'analyze' ? ['alt'] : textFields);
+  const [selection, setSelection] = useState<CatalogAssistantAction | null>(state.actions[0] ?? null);
+  const [fields, setFields] = useState<CatalogAssistantField[]>(selection === 'analyze' ? ['alt'] : textFields);
   const [instructions, setInstructions] = useState<Partial<Record<CatalogAssistantAction, string>>>({});
   const [photo, setPhoto] = useState('');
   const [draft, setDraft] = useState<CatalogAssistantDraft | null>(null);
@@ -58,28 +58,41 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
   const [pending, setPending] = useState<'create' | 'apply' | null>(null);
   const [notice, setNotice] = useState<{ message: string; error: boolean }>();
   const [blocked, setBlocked] = useState(false);
+  const [generationDenied, setGenerationDenied] = useState(false);
   const [conflict, setConflict] = useState(false);
   const inFlight = useRef(false);
   const attempts = useRef(new Map<string, string>());
+  // Keep the refusal in force until the catalog assistant state acknowledges it.
+  if (generationDenied && !state.actions.includes('generate')) setGenerationDenied(false);
+  const availableActions = !state.enabled ? [] : generationDenied
+    ? state.actions.filter(action => action !== 'generate') : state.actions;
+  const kind = selection && availableActions.includes(selection) ? selection : null;
+  if (selection !== kind) setSelection(kind);
   const photos = gallery.items.filter(item => item.kind === 'image' && state.photo_ids.includes(item.id));
-  const photoAllowed = !needsPhoto(kind) || photos.some(item => item.id === photo);
-  const actionAllowed = state.enabled && state.actions.includes(kind);
-  const requiresInstruction = createsImage(kind);
-  const instruction = instructions[kind] ?? '';
-  const activeFields = requiresInstruction ? [] : kind === 'analyze' ? photoFields : textFields;
+  const requiresPhoto = kind !== null && needsPhoto(kind);
+  const photoAllowed = !requiresPhoto || photos.some(item => item.id === photo);
+  const requiresInstruction = kind !== null && createsImage(kind);
+  const instruction = kind ? instructions[kind] ?? '' : '';
+  const activeFields = !kind || requiresInstruction ? [] : kind === 'analyze' ? photoFields : textFields;
   const requestedFields = fields.filter(field => activeFields.includes(field));
-  const reserve = state.reservations[kind];
+  const reserve = kind ? state.reservations[kind] : undefined;
   const busy = pending !== null || refreshing;
   const remaining = usage?.baseline === initialRemaining ? usage?.current ?? initialRemaining : initialRemaining;
   const obsolete = draft !== null && draft.version !== state.version;
 
   function chooseAction(next: CatalogAssistantAction) {
-    setKind(next);
+    setSelection(next);
     setFields(next === 'analyze' ? ['alt'] : textFields);
     setNotice(undefined);
   }
 
   function failure(status: number, applying: boolean, reason?: unknown) {
+    if (status === 403 && !applying && kind === 'generate' && reason === 'action_disabled') {
+      setGenerationDenied(true);
+      setNotice({ message: 'Создание иллюстраций по тексту сейчас недоступно для этого магазина.', error: true });
+      refresh(() => router.refresh());
+      return;
+    }
     setNotice({ message: assistantError(status, applying, reason), error: true });
     if (status === 401 || status === 403) {
       setBlocked(true);
@@ -91,9 +104,9 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || inFlight.current || conflict || blocked || !actionAllowed || !photoAllowed || draft) return;
+    if (!kind || busy || inFlight.current || conflict || blocked || !photoAllowed || draft) return;
     const fields = { external_id: externalId, expected_version: state.version, action: kind,
-      instruction: instruction.trim(), fields: requestedFields, ...(needsPhoto(kind) ? { photo_id: photo } : {}) };
+      instruction: instruction.trim(), fields: requestedFields, ...(requiresPhoto ? { photo_id: photo } : {}) };
     const key = JSON.stringify(fields);
     const requestId = attempts.current.get(key) ?? crypto.randomUUID();
     const body = parseAssistantDraftRequest({ ...fields, request_id: requestId });
@@ -168,24 +181,22 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
 
   return <details className="catalog-ai">
     <summary>Помощник для карточки</summary>
-    {!state.enabled || state.actions.length === 0 || blocked ? <>
-      {notice && <p role="alert">{notice.message}</p>}
-      {!notice && <p>Помощник сейчас недоступен. Карточку можно отредактировать вручную.</p>}
-    </> : <>
+    {blocked || (!draft && availableActions.length === 0) ?
+      !notice && <p>Помощник сейчас недоступен. Карточку можно отредактировать вручную.</p> : <>
       <p>Подготовьте черновик на основе данных этого товара. Вы сами выбираете, что перенести в карточку.</p>
       {remaining !== undefined && <p className="catalog-ai-balance">Общий остаток магазина · <strong>{numberLabel(BigInt(remaining))}</strong> токенов</p>}
       {!draft && <form onSubmit={create} className="catalog-ai-request">
         <fieldset className="catalog-ai-options" disabled={busy || conflict}>
-          <label>Действие помощника<select aria-label="Действие помощника" value={actionAllowed ? kind : ''}
+          <label>Действие помощника<select aria-label="Действие помощника" value={kind ?? ''}
               onChange={event => {
-                const next = state.actions.find(value => value === event.target.value);
+                const next = availableActions.find(value => value === event.target.value);
                 if (next) chooseAction(next);
               }}>
-            {!actionAllowed && <option value="" disabled>Выберите действие</option>}
-            {state.actions.map(value => <option key={value} value={value}
+            {!kind && <option value="" disabled>Выберите действие</option>}
+            {availableActions.map(value => <option key={value} value={value}
               disabled={needsPhoto(value) && photos.length === 0}>{actionLabels[value]}</option>)}
           </select></label>
-          {needsPhoto(kind) && <fieldset className="catalog-ai-photo-picker">
+          {requiresPhoto && <fieldset className="catalog-ai-photo-picker">
             <legend>Фото из галереи товара</legend>
             {photos.length === 0 ? <p>Нет доступных фото. Сначала добавьте фото в галерею вручную.</p> : photos.map((item, index) => <label key={item.id}>
               <input type="radio" name="assistant_photo" value={item.id} checked={photo === item.id}
@@ -202,32 +213,32 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
               {fieldLabels[field]}
             </label>)}
           </fieldset>}
-          <label>{requiresInstruction ? 'Инструкция' : 'Инструкция (необязательно)'}
+          {kind && <label>{requiresInstruction ? 'Инструкция' : 'Инструкция (необязательно)'}
             <textarea name="instruction" aria-label={requiresInstruction ? 'Инструкция' : 'Инструкция (необязательно)'}
               rows={3} maxLength={assistantLimits.instruction} required={requiresInstruction}
               value={instruction} onChange={event => setInstructions({ ...instructions, [kind]: event.target.value })} />
-          </label>
+          </label>}
         </fieldset>
-        <div className="catalog-ai-cost">
+        {kind && <div className="catalog-ai-cost">
           {reserve !== undefined && <p>Перед вызовом резервируется <strong>{numberLabel(BigInt(reserve))}</strong> токенов.</p>}
           <p>{kind === 'generate' ? 'Расход на изображение списывается из общего остатка по квитанции провайдера.'
             : 'Обращение расходует общий лимит магазина, даже если отменить черновик.'}</p>
           <p>Фактический расход появится после ответа.</p>
-        </div>
-        <button type="submit" className="catalog-ai-primary" disabled={busy || conflict || !actionAllowed || !photoAllowed ||
+        </div>}
+        <button type="submit" className="catalog-ai-primary" disabled={busy || conflict || !kind || !photoAllowed ||
           (requiresInstruction ? !instruction.trim() : requestedFields.length === 0)}>
           {pending === 'create' ? 'Готовим черновик…' : 'Подготовить черновик'}
         </button>
       </form>}
       {draft && <DraftReview key={draft.draft_id} draft={draft} currentDescription={description} currentSpecifications={specifications}
-        currentPhoto={gallery.items.find(item => item.id === draft.photo_id)} busy={pending === 'apply'} stale={conflict || obsolete}
+        currentPhoto={gallery.items.find(item => item.id === draft.photo_id)} busy={busy} stale={conflict || obsolete}
         onApply={apply} onDiscard={() => {
           setDraft(null);
           setNotice({ message: 'Черновик отменён. Карточка не изменилась.', error: false });
         }} />}
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
       {obsolete && !conflict && <p role="alert">После подготовки черновика карточка изменилась. Подготовьте новый черновик.</p>}
       {(conflict || obsolete) && <button type="button" disabled={busy} onClick={reload}>Обновить карточку</button>}
     </>}
+    {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
   </details>;
 }

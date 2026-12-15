@@ -64,6 +64,7 @@ export function catalogAssistantDraftReason(status: number, body: unknown) {
   const error = assistantRecord(body);
   const detail = assistantRecord(error?.error) ?? assistantRecord(error?.detail);
   const code = detail?.code;
+  if (status === 403 && code === 'catalog_ai_disabled') return 'action_disabled';
   if (status === 409) {
     if (code === 'catalog_ai_request_pending') return 'pending';
     if (code === 'catalog_ai_draft_expired') return 'expired';

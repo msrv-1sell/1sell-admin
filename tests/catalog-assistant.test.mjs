@@ -26,6 +26,22 @@ test('catalog assistant maps validation locations to fixed guidance and ignores 
   assert.equal(catalogAssistantDraftReason(502, { error: { code: 'catalog_ai_privacy_blocked' } }), undefined);
 });
 
+test('catalog assistant recognises only the fixed disabled action error on 403', () => {
+  const code = 'catalog_ai_disabled';
+  assert.equal(catalogAssistantDraftReason(403, { error: { code, message: 'synthetic diagnostic' } }), 'action_disabled');
+  assert.equal(catalogAssistantDraftReason(403, { detail: { code } }), 'action_disabled');
+  assert.equal(catalogAssistantDraftReason(403, { error: { code: 'catalog_ai_forbidden' } }), undefined);
+  assert.equal(catalogAssistantDraftReason(422, { error: { code } }), undefined);
+});
+
+test('catalog assistant leaves generation out when the capabilities omit it', () => {
+  const reservations = { content: '3000', analyze: '7000', edit: '9000' };
+  assert.deepEqual(projectAssistantState({
+    version, enabled: true, actions: ['content', 'analyze', 'edit'], reservations: { ...reservations, generate: '11000' },
+    photo_ids: [photo],
+  }), { version, enabled: true, actions: ['content', 'analyze', 'edit'], reservations, photo_ids: [photo] });
+});
+
 test('catalog assistant only accepts exact actions, IDs and selected fields', () => {
   assert.deepEqual(parseAssistantDraftRequest(command), command);
   const analysis = { ...command, action: 'analyze', photo_id: photo, fields: ['alt'] };
