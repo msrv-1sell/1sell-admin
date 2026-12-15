@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { ActionForm } from './action-form';
 import { acceptInvitation, createShop, emailCode, login, logout, registerSeller, requestShopCode } from './actions';
 import { accessCookie, core, failure, seller, sellerOnboarding, shopHref, type Shop } from './core';
+import { SellerLegalLinks } from './seller-legal-links';
 
 export default async function HomePage() {
   const token = (await cookies()).get(accessCookie)?.value;
@@ -21,6 +22,7 @@ export default async function HomePage() {
   return (
     <main>
       <h1>Кабинет продавца 1sell</h1>
+      <SellerLegalLinks />
       {error && <p role="alert">{error}</p>}
       {token && <form action={logout}><button>Выйти</button></form>}
       {shops && <>

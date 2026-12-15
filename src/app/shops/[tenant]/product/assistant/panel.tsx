@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useTransition, type FormEvent } from 'react';
+import { useId, useRef, useState, useTransition, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   assistantLimits, catalogAssistantTokens, createsImage, needsPhoto, parseAssistantChanges, parseAssistantDraftRequest,
@@ -48,6 +48,7 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
   specifications: CatalogSpecifications; gallery: CatalogGallery;
 }) {
   const router = useRouter();
+  const privacyHint = useId();
   const [refreshing, refresh] = useTransition();
   const [selection, setSelection] = useState<CatalogAssistantAction | null>(state.actions[0] ?? null);
   const [fields, setFields] = useState<CatalogAssistantField[]>(selection === 'analyze' ? ['alt'] : textFields);
@@ -186,6 +187,10 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
       <p>Подготовьте черновик на основе данных этого товара. Вы сами выбираете, что перенести в карточку.</p>
       {remaining !== undefined && <p className="catalog-ai-balance">Общий остаток магазина · <strong>{numberLabel(BigInt(remaining))}</strong> токенов</p>}
       {!draft && <form onSubmit={create} className="catalog-ai-request">
+        <p id={privacyHint} className="catalog-ai-privacy">
+          Исходный текст товара, инструкция и выбранное фото могут передаваться модели без маскирования.
+          Не вводите личные данные и не отправляйте материалы, в которых они есть.
+        </p>
         <fieldset className="catalog-ai-options" disabled={busy || conflict}>
           <label>Действие помощника<select aria-label="Действие помощника" value={kind ?? ''}
               onChange={event => {
@@ -215,7 +220,7 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
           </fieldset>}
           {kind && <label>{requiresInstruction ? 'Инструкция' : 'Инструкция (необязательно)'}
             <textarea name="instruction" aria-label={requiresInstruction ? 'Инструкция' : 'Инструкция (необязательно)'}
-              rows={3} maxLength={assistantLimits.instruction} required={requiresInstruction}
+              aria-describedby={privacyHint} rows={3} maxLength={assistantLimits.instruction} required={requiresInstruction}
               value={instruction} onChange={event => setInstructions({ ...instructions, [kind]: event.target.value })} />
           </label>}
         </fieldset>
@@ -225,7 +230,8 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
             : 'Обращение расходует общий лимит магазина, даже если отменить черновик.'}</p>
           <p>Фактический расход появится после ответа.</p>
         </div>}
-        <button type="submit" className="catalog-ai-primary" disabled={busy || conflict || !kind || !photoAllowed ||
+        <button type="submit" className="catalog-ai-primary" aria-describedby={privacyHint}
+          disabled={busy || conflict || !kind || !photoAllowed ||
           (requiresInstruction ? !instruction.trim() : requestedFields.length === 0)}>
           {pending === 'create' ? 'Готовим черновик…' : 'Подготовить черновик'}
         </button>
