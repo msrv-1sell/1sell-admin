@@ -1,12 +1,13 @@
 import { catalogAssistantTokens, projectAssistantState, type CatalogAssistantAccess } from './catalog-assistant-data';
 import { core, CoreError, shopApi } from './core';
+import { isOnPremInstallation } from './installation-mode';
 
 export function catalogAssistantPath(tenant: string) {
   return shopApi(tenant) + '/catalog/assistant';
 }
 
 export async function readAssistantRemaining(tenant: string, token: string, allowed: boolean) {
-  if (!allowed) return;
+  if (!allowed || isOnPremInstallation()) return;
   const hosting = await core<{ assistant_budget?: { remaining?: unknown } }>(shopApi(tenant) + '/hosting', { token })
     .catch(() => undefined);
   const remaining = hosting?.assistant_budget?.remaining;

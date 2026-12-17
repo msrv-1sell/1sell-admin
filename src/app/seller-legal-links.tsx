@@ -1,8 +1,10 @@
 import { connection } from 'next/server';
 import { sellerLegalPolicy } from './seller-onboarding-legal';
+import { isOnPremInstallation } from './installation-mode';
 
 export async function SellerLegalLinks({ footer = false }: { footer?: boolean }) {
   await connection();
+  if (isOnPremInstallation()) return null;
   const { notices } = sellerLegalPolicy();
   if (!notices) return null;
 

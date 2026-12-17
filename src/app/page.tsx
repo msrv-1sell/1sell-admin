@@ -4,6 +4,7 @@ import { ActionForm } from './action-form';
 import { acceptInvitation, createShop, emailCode, login, loginForEnrollment, logout, registerSeller, requestShopCode } from './actions';
 import { accessCookie, core, failure, seller, sellerOnboarding, shopHref, type Shop } from './core';
 import { SellerLegalLinks } from './seller-legal-links';
+import { isOnPremInstallation } from './installation-mode';
 import { RequiredShopForm } from './required-shop-form';
 import { SellerServiceRights } from './seller-service-rights';
 import { matchesSellerNotices, readSellerOnboardingLegal, sellerLegalPolicy } from './seller-onboarding-legal';
@@ -13,7 +14,7 @@ export default async function HomePage() {
   let shops: Shop[] | undefined;
   let mode: string | undefined;
   let error: string | undefined;
-  const selfService = core<{ domain: string | null }>(sellerOnboarding).catch(() => null);
+  const selfService = isOnPremInstallation() ? null : core<{ domain: string | null }>(sellerOnboarding).catch(() => null);
   try {
     if (token) shops = await core<Shop[]>(seller, { token });
     else mode = (await core<{ auth_mode: string }>('/meta/auth-config')).auth_mode;

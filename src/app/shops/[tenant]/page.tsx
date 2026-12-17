@@ -11,6 +11,7 @@ import { SyncReport, type SyncData } from '../../sync-report';
 import { SyncDetailSearch } from '../../sync-detail-search';
 import { parseSyncFilters, selectSyncDetail, syncDetailOperations, syncFilterNames, type SyncDetail, type SyncSearchParams } from '../../sync-detail-data';
 import { changeShop, logout } from '../../actions';
+import { isOnPremInstallation } from '../../installation-mode';
 import { readSellerOnboardingLegal, readSellerRestriction, sellerLegalPolicy } from '../../seller-onboarding-legal';
 import { canIssueSellerMcp } from '../../seller-onboarding-legal-data';
 import { SellerServiceRights } from '../../seller-service-rights';
@@ -46,6 +47,7 @@ export default async function ShopPage({ params, searchParams }: {
   const { tenant } = await params;
   const query = await searchParams;
   const baseFilters = shopPageFilters(query);
+  const onPrem = isOnPremInstallation();
   const legalMode = sellerLegalPolicy().mode;
   const { q: search, category, min_price: minPrice, max_price: maxPrice } = baseFilters;
   const catalogPage = new URLSearchParams({ limit: String(pageSize + 1), offset: baseFilters.catalog });
@@ -99,11 +101,11 @@ export default async function ShopPage({ params, searchParams }: {
       read<SyncData>('integrations.manage', '/synchronizations'),
       read<Staff[]>('staff.manage', '/staff'),
       read<string[]>('domains.manage', '/domains'),
-      read<Hosting>('billing.manage', '/hosting'),
+      onPrem ? undefined : read<Hosting>('billing.manage', '/hosting'),
       read<PublishedSaleTerms>('sale.manage', '/sale-terms'),
       readSyncDetail(),
       orderChannelNames(additional),
-      shop.role === 'owner' ? readSellerOnboardingLegal(token) : undefined,
+      !onPrem && shop.role === 'owner' ? readSellerOnboardingLegal(token) : undefined,
       legalMode === 'required' && shop.role === 'owner' && allowed('staff.manage') ? readSellerRestriction(tenant, token) : undefined,
     ]);
     return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,

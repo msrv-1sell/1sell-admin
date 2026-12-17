@@ -61,8 +61,10 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
   const legal = await load('../src/app/seller-onboarding-legal.ts', {
     './core': core, './seller-legal-config': legalConfig, './seller-onboarding-legal-data': legalData,
   });
+  const installationMode = await load('../src/app/installation-mode.ts', {});
   const actions = await load('../src/app/actions.ts', {
     './core': core,
+    './installation-mode': installationMode,
     './order-channels': orderChannels,
     './catalog-media': await load('../src/app/catalog-media.ts', {}),
     './agent-panel-data': agentPanelData,
@@ -572,6 +574,53 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     restricted = false;
     assert.equal((await actions.changeAgentAccess('a', 'issue', {}, form({ blocks: 'orders' }))).secret, 'synthetic-grant');
     assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', base + '/assistant/mcp-grants']);
+  });
+
+  await t.test('on-prem rejects stale SaaS forms before reaching Core and keeps store management', async task => {
+    const config = ['INTEGRATION_ACCESS_MODE', 'SAAS_LEGAL_MODE'];
+    const old = config.map(key => process.env[key]);
+    task.after(() => config.forEach((key, index) => {
+      if (old[index] === undefined) delete process.env[key];
+      else process.env[key] = old[index];
+    }));
+    process.env.INTEGRATION_ACCESS_MODE = 'on-prem';
+    process.env.SAAS_LEGAL_MODE = 'pilot';
+    const base = `${prefix}/a`;
+    const quote = form({ amount_kopecks: '269000', period_start: '2027-01-31T12:30:00Z', period_end: '2027-02-28T12:30:00Z' });
+    const offer = { code: 'ai-500k', tokens: '500000', amount_kopecks: '29000' };
+    const requestId = 'b79320d6-62cc-44e4-8e04-7939f7fe25b7';
+    const denied = 'Доступ запрещён.';
+    const assistant = await load('../src/app/catalog-assistant-server.ts', { './core': core,
+      './installation-mode': installationMode, './catalog-assistant-data': await load('../src/app/catalog-assistant-data.ts', {}) });
+    const start = calls.length;
+    assert.equal(await assistant.readAssistantRemaining('a', 'synthetic', true), undefined);
+    for (const [action, ...args] of [
+      [actions.registerSeller, {}, credentials], [actions.requestShopCode, {}, form({})], [actions.createShop, {}, form({})],
+      [actions.changeAgentAccess, 'a', 'issue', {}, form({ blocks: 'orders' })],
+      [actions.changeAgentAccess, 'a', 'revoke', {}, form({ grant: requestId })],
+      [actions.requestProInvoice, 'a', {}, quote],
+    ]) assert.deepEqual(await action(...args), { message: denied });
+    assert.deepEqual(await actions.requestAiPackInvoice('a', offer, requestId), { message: denied, issued: false });
+    assert.equal(calls.length, start);
+
+    reply = path => {
+      if (path === base + '/assistant' || path === base + '/catalog') return Response.json({});
+      if (path === base + '/access?operation=catalog.write') return Response.json(shop);
+      if (path === base + '/hosting') return Response.json({ assistant_budget: { remaining: '123' } });
+      if (path === base + '/access?operation=billing.manage') return Response.json({ ...shop, operations: ['billing.manage'] });
+      if (path === base + '/hosting/invoices') return new Response(null, { status: 204 });
+      throw new Error('unexpected path ' + path);
+    };
+    assert.equal((await actions.changeAgentAccess('a', 'settings', {}, form({ blocks: 'orders' }))).message,
+      'Настройки доступа сохранены для кабинета.');
+    await actions.changeShop('a', 'product', {}, form({ external_id: 'first', title: 'First item', sku: 'SKU-1', price: '1.50', stock: '2' }));
+    assert.deepEqual(calls.at(-1).slice(0, 3), ['PUT', base + '/catalog', JSON.stringify({
+      external_id: 'first', title: 'First item', offer: { sku: 'SKU-1', price: '1.50', stock: 2 },
+    })]);
+    process.env.INTEGRATION_ACCESS_MODE = 'saas';
+    assert.equal(await assistant.readAssistantRemaining('a', 'synthetic', true), '123');
+    assert.equal((await actions.requestProInvoice('a', {}, quote)).message, 'Счёт за SaaS выставлен.');
+    assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', base + '/hosting/invoices']);
   });
 
   await t.test('required billing rejects old invoice submissions before sending any creation request', async task => {

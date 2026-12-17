@@ -3,6 +3,7 @@ import { AgentBlockFields } from './agent-block-fields';
 import { agentBlocks, hasSyncRetryBlocks, isAgentReadBlock, type AgentBlock, type AgentGrant, type AgentSettings } from './agent-panel-data';
 import { AgentReportForm } from './agent-report-form';
 import { changeAgentAccess } from './actions';
+import { isOnPremInstallation } from './installation-mode';
 import { core, failure, sellerToken, shopApi } from './core';
 import { readSyncRetries, syncRetryFailure, type SyncRetryResult } from './sync-retry-core';
 import { SyncRetryPanel } from './sync-retry-panel';
@@ -14,15 +15,16 @@ export async function SellerAgentPanel({ tenant, manageRetries, orderNames, allo
 }) {
   const base = `${shopApi(tenant)}/assistant`;
   const token = await sellerToken();
+  const onPrem = isOnPremInstallation();
   const [settings, grants] = await Promise.all([
     core<AgentSettings>(base, { token }).catch(error => ({ error: failure(error) })),
-    core<AgentGrant[]>(`${base}/mcp-grants`, { token }).catch(error => ({ error: failure(error) })),
+    onPrem ? [] : core<AgentGrant[]>(`${base}/mcp-grants`, { token }).catch(error => ({ error: failure(error) })),
   ]);
   const canUseRetries = manageRetries && !('error' in settings) && hasSyncRetryBlocks(settings.enabled) && hasSyncRetryBlocks(settings.available);
   const journal = canUseRetries ? await readSyncRetries(tenant, token)
     .then((records): SyncRetryResult => ({ records }), error => syncRetryFailure(error, 'list')) : null;
   const configurableBlocks = (Object.keys(agentBlocks) as AgentBlock[]).filter(block => block !== 'sync_retry' || manageRetries);
-  const canConnectMcp = allowMcpIssue && !('error' in settings) && settings.available.length > 0;
+  const canConnectMcp = !onPrem && allowMcpIssue && !('error' in settings) && settings.available.length > 0;
   const activeGrants = Array.isArray(grants) ? grants : [];
   return <section id="seller-assistant" aria-labelledby="seller-assistant-title">
     <h2 id="seller-assistant-title">Помощник продавца</h2>
@@ -30,7 +32,8 @@ export async function SellerAgentPanel({ tenant, manageRetries, orderNames, allo
       {settings.can_manage && <details>
         <summary>Доступ ИИ</summary>
         <ActionForm action={changeAgentAccess.bind(null, tenant, 'settings')} submit="Сохранить доступ ИИ">
-          <p>Выберите, какие данные и действия доступны помощнику и MCP.</p>
+          <p>{onPrem ? 'Выберите, какие данные и действия доступны помощнику.' :
+            'Выберите, какие данные и действия доступны помощнику и MCP.'}</p>
           <AgentBlockFields key={`${tenant}:${settings.enabled.join(',')}`} blocks={configurableBlocks} enabled={settings.enabled} />
         </ActionForm>
       </details>}

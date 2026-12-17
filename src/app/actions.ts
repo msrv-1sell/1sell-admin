@@ -10,6 +10,7 @@ import { agentBlocks, canManageSyncRetries, isAgentReadBlock, type AgentReport }
 import { appearanceCopy, appearanceError } from './appearance-copy';
 import { navigationTargets, type NavigationTarget } from './appearance-data';
 import { isAiPackOffer, positiveDecimal, type AiPackInvoice, type AiPackOffer } from './hosting-data';
+import { isOnPremInstallation } from './installation-mode';
 import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
 import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, loginExistingSeller, requestExistingSellerLoginCode, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
@@ -42,6 +43,8 @@ function field(data: FormData, name: string, max: number, trim = true) {
 export async function changeAgentAccess(tenant: string, operation: 'settings' | 'issue' | 'revoke',
     _: FormResult, data: FormData): Promise<FormResult> {
   try {
+    const onPrem = isOnPremInstallation();
+    if (onPrem && operation !== 'settings') throw new CoreError(403);
     const token = await sellerToken();
     const base = `${shopApi(tenant)}/assistant`;
     const blocks = data.getAll('blocks');
@@ -54,7 +57,8 @@ export async function changeAgentAccess(tenant: string, operation: 'settings' | 
     if (operation === 'settings') {
       await core(base, { method: 'PUT', token, body: { blocks } });
       revalidatePath(shopHref(tenant));
-      return { message: 'Настройки доступа сохранены для кабинета и MCP.' };
+      return { message: onPrem ? 'Настройки доступа сохранены для кабинета.' :
+        'Настройки доступа сохранены для кабинета и MCP.' };
     }
     if (operation === 'issue') {
       const { mode } = sellerLegalPolicy();
@@ -244,6 +248,7 @@ export async function logout() {
 }
 
 export async function registerSeller(_: FormResult, data: FormData): Promise<FormResult> {
+  if (isOnPremInstallation()) return { message: failure(new CoreError(403)) };
   if (!sellerLegalPolicy().allowed) return { message: 'Регистрация недоступна до настройки документов сервиса.' };
   try {
     const config = await core<{ domain: string | null }>(sellerOnboarding);
@@ -277,6 +282,7 @@ async function onboardingError(response: Response) {
 }
 
 export async function requestShopCode(_: FormResult, data: FormData): Promise<FormResult> {
+  if (isOnPremInstallation()) return { message: failure(new CoreError(403)) };
   const policy = sellerLegalPolicy();
   if (!policy.allowed) return rejectedLegal('unavailable');
   if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed');
@@ -300,6 +306,7 @@ export async function requestShopCode(_: FormResult, data: FormData): Promise<Fo
 }
 
 export async function createShop(_: FormResult, data: FormData): Promise<FormResult> {
+  if (isOnPremInstallation()) return { message: failure(new CoreError(403)) };
   const policy = sellerLegalPolicy();
   if (!policy.allowed) return rejectedLegal('unavailable');
   if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed');
@@ -342,6 +349,7 @@ export async function createShop(_: FormResult, data: FormData): Promise<FormRes
 }
 
 async function billingOwner(tenant: string) {
+  if (isOnPremInstallation()) throw new CoreError(403);
   const token = await sellerToken();
   const shop = await checkAccess(tenant, token, 'billing.manage');
   if (shop.tenant_id !== tenant || shop.role !== 'owner' || !shop.operations.includes('billing.manage')) throw new CoreError(403);
