@@ -72,6 +72,12 @@ function list(value: unknown, check: (entry: unknown) => boolean): value is stri
   return Array.isArray(value) && value.every(check) && new Set(value).size === value.length;
 }
 
+export function countryOptions(locale: IntegrationLocale) {
+  const regions = new Intl.DisplayNames(locale, { type: 'region' });
+  return [...countries].map(code => ({ code, name: regions.of(code) ?? code }))
+    .sort((a, b) => a.name.localeCompare(b.name, locale));
+}
+
 export function isCountry(value: unknown): value is string {
   return typeof value === 'string' && countries.has(value);
 }
@@ -176,7 +182,7 @@ export function connectorName(connector: Connector, locale: IntegrationLocale) {
   return connector.name[locale] ?? connector.name.en;
 }
 
-export type IntegrationQuery = Partial<Record<'lang' | 'country' | 'category' | 'q', string | string[]>>;
+export type IntegrationQuery = Partial<Record<'lang' | 'country' | 'category' | 'q' | 'compatible', string | string[]>>;
 
 export function integrationFilters(query: IntegrationQuery) {
   const country = typeof query.country === 'string' ? query.country.toUpperCase() : '';
@@ -185,6 +191,7 @@ export function integrationFilters(query: IntegrationQuery) {
     locale,
     country: query.country === 'global' ? 'global' : isCountry(country) ? country : '',
     category: oneOf(query.category, integrationCategories) ? query.category : '',
+    compatibleOnly: query.compatible === '1',
     search: typeof query.q === 'string' ? query.q.trim().slice(0, 120) : '',
   };
 }

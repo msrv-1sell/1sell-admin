@@ -5,15 +5,17 @@ import { ActionForm } from '../../../action-form';
 import { changeAppearance } from '../../../actions';
 import { appearanceCopy } from '../../../appearance-copy';
 import { defaultAppearance, navigationTargets, type Appearance, type AppearanceEditor, type NavigationTarget } from '../../../appearance-data';
-import { selectedStorefront, storefrontAvailability, type AppearanceLocale, type Storefront, type StorefrontCatalog } from '../../../storefront-catalog';
+import type { countryOptions } from '../../../integrations/registry';
+import { canSelectStorefront, selectedStorefront, type AppearanceLocale, type Storefront, type StorefrontCatalog } from '../../../storefront-catalog';
 import { AppearancePreview } from './preview';
 import { StorefrontGallery } from './storefront-gallery';
 
 const targets = Object.keys(navigationTargets) as NavigationTarget[];
 
-export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, canWrite, canSuggest }: {
+export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, canWrite, canSuggest, onPrem, installedAppearance, countries }: {
   state: AppearanceEditor; catalog: StorefrontCatalog; tenant: string; locale: AppearanceLocale; shopName: string;
-  canWrite: boolean; canSuggest: boolean;
+  canWrite: boolean; canSuggest: boolean; onPrem: boolean; installedAppearance?: string;
+  countries: ReturnType<typeof countryOptions>;
 }) {
   const copy = appearanceCopy[locale];
   const saved = state.draft ?? state.published ?? defaultAppearance;
@@ -30,7 +32,7 @@ export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, 
 
   function choose(item: Storefront) {
     const preset = item.preset;
-    if (!preset || storefrontAvailability(item) !== 'available') return;
+    if (!preset || !canSelectStorefront(item, installedAppearance)) return;
     setForm(previous => ({ ...previous, settings: {
       ...previous.settings, theme: preset.theme, accent: preset.accent,
       storefront_id: item.id, storefront_version: item.version,
@@ -40,15 +42,17 @@ export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, 
 
   const items = catalog.state === 'ready' ? catalog.items : [];
   const savedCard = selectedStorefront(items, saved);
-  const savedLayout = savedCard?.preset && storefrontAvailability(savedCard) === 'available' ? savedCard.preset.layout : 'standard';
+  const savedLayout = savedCard?.preset && canSelectStorefront(savedCard, installedAppearance) ? savedCard.preset.layout : 'standard';
   const editedCard = selectedStorefront(items, settings);
   const switching = settings.storefront_id !== saved.storefront_id || settings.storefront_version !== saved.storefront_version;
   const unavailable = catalog.state === 'ready' && !!settings.storefront_id &&
-    (!editedCard || storefrontAvailability(editedCard) !== 'available');
+    (!editedCard || !canSelectStorefront(editedCard, installedAppearance));
+  const clearTemplate = switching && settings.storefront_id === null && settings.storefront_version === null;
   const draftVersion = <input type="hidden" name="draft_version" value={state.draft_version ?? ''} readOnly />;
 
   return <>
-    <StorefrontGallery catalog={catalog} locale={locale} shopName={shopName}
+    <StorefrontGallery catalog={catalog} locale={locale} shopName={shopName} installedAppearance={installedAppearance}
+      countries={countries}
       settings={{ ...settings, logo_url: removeLogo ? null : settings.logo_url, cover_url: removeCover ? null : settings.cover_url }}
       saved={saved} published={state.published} isDraft={state.draft !== null}
       canWrite={canWrite} mediaOrigin={state.media_origin} onChoose={choose} />
@@ -56,12 +60,17 @@ export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, 
       <h2 id="appearance-settings-title" ref={heading} tabIndex={-1}>{copy.settings}</h2>
       {canWrite ? <>
         {unavailable && <p role="status">{copy.unavailableSelection}</p>}
+        {onPrem && unavailable && <button type="button" className="appearance-button" onClick={() => {
+          edit({ storefront_id: null, storefront_version: null });
+        }}>{copy.chooseStandard}</button>}
         {switching && <p role="status">{editedCard && <strong>{editedCard.name[locale]} · </strong>}{copy.pendingSelection}</p>}
         <ActionForm action={changeAppearance.bind(null, tenant, 'draft', locale)} submit={copy.save} disabled={unavailable}>
           <div className="appearance-fields">
             {draftVersion}
-            {settings.storefront_id && <input type="hidden" name="storefront_id" value={settings.storefront_id} readOnly />}
-            {settings.storefront_version && <input type="hidden" name="storefront_version" value={settings.storefront_version} readOnly />}
+            {(settings.storefront_id || clearTemplate) &&
+              <input type="hidden" name="storefront_id" value={settings.storefront_id ?? ''} readOnly />}
+            {(settings.storefront_version || clearTemplate) &&
+              <input type="hidden" name="storefront_version" value={settings.storefront_version ?? ''} readOnly />}
             <label>{copy.theme}<select name="theme" aria-label={copy.theme} value={settings.theme}
                 onChange={event => edit({ theme: event.target.value === 'soft' ? 'soft' : 'classic' })}>
               <option value="classic">{copy.classic}</option><option value="soft">{copy.soft}</option>

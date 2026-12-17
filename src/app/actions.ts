@@ -129,16 +129,18 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
     const draftVersion = optional('draft_version', 36);
     const publishedVersion = optional('published_version', 36);
     let message: string;
+    let response: Response;
     if (operation === 'draft') {
       const id = data.get('storefront_id');
       const version = data.get('storefront_version');
-      const selection = storefrontSelection(id, version);
+      const selection = id === '' && version === ''
+        ? { storefront_id: null, storefront_version: null } : storefrontSelection(id, version);
       if ((id !== null || version !== null) && !selection) throw new CoreError(400);
       const navigation = (Object.keys(navigationTargets) as NavigationTarget[]).flatMap(target => {
         const label = optional(`navigation_${target}`, 32);
         return label ? [{ target, label }] : [];
       });
-      await core(`${base}/draft`, { method: 'PUT', token, body: {
+      response = await coreResponse(`${base}/draft`, { method: 'PUT', token, body: {
         expected_draft_version: draftVersion,
         settings: {
           theme: field(data, 'theme', 7), accent: field(data, 'accent', 7),
@@ -156,10 +158,10 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
       body.set('kind', field(data, 'kind', 9));
       body.set('photo', photo);
       if (draftVersion) body.set('expected_draft_version', draftVersion);
-      await core(`${base}/draft/image`, { method: 'POST', token, body });
+      response = await coreResponse(`${base}/draft/image`, { method: 'POST', token, body });
       message = copy.uploaded;
     } else if (operation === 'suggest') {
-      await core(`${shop}/assistant/appearance-draft`, { method: 'POST', token, timeout: 27000,
+      response = await coreResponse(`${shop}/assistant/appearance-draft`, { method: 'POST', token, timeout: 27000,
         body: { expected_draft_version: draftVersion, text: field(data, 'description_for_ai', 240) } });
       message = copy.suggested;
     } else {
@@ -168,8 +170,19 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
         ? { draft_version: draftVersion, expected_published_version: publishedVersion, confirmed: true }
         : { target_version: data.get('target_version') === 'default' ? null : field(data, 'target_version', 36),
           expected_published_version: publishedVersion, confirmed: true };
-      await core(`${base}/${operation}`, { method: 'POST', token, body });
+      response = await coreResponse(`${base}/${operation}`, { method: 'POST', token, body });
       message = operation === 'publish' ? copy.applied : copy.restored;
+    }
+    if (!response.ok) {
+      if (response.status === 422) {
+        type ErrorBody = { error?: { code?: unknown }; detail?: { code?: unknown } };
+        const body: ErrorBody | undefined = await response.json().catch(() => undefined);
+        if ((body?.error?.code ?? body?.detail?.code) === 'appearance_storefront_unavailable') {
+          revalidatePath(`${shopHref(tenant)}/appearance`);
+          return { message: copy.unavailableSelection };
+        }
+      }
+      throw new CoreError(response.status);
     }
     revalidatePath(`${shopHref(tenant)}/appearance`);
     return { message };

@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { withLocalBrowser } from './local-browser.mjs';
 
 const requests = [];
+const onPrem = process.env.INTEGRATION_ACCESS_MODE === 'on-prem';
+const platform = { core: '0.1.45', connector_api: '1', appearance: 'appearance-v1' };
 const stub = createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const route = /^\/api\/v1\/seller\/shops\/(a|b)(\/.*)$/.exec(url.pathname);
@@ -21,13 +23,14 @@ const stub = createServer((req, res) => {
   const fallback = tenant === 'a' && ['mismatched', 'unknown-operation'].includes(token);
   if (!owner && !staff && !fallback) return send(403, {});
   if (path === '/access') {
-    const operations = owner || token === 'mismatched' ? ['integrations.manage', 'billing.manage', 'orders.read']
+    const operations = owner || token === 'mismatched' ? ['integrations.manage', 'billing.manage', 'orders.read', 'appearance.read']
       : token === 'unknown-operation' ? ['connectors.manage'] : ['orders.read'];
     const operation = url.searchParams.get('operation');
     if (operation && !operations.includes(operation) && !fallback) return send(403, {});
     return send(200, {
       tenant_id: token === 'mismatched' ? 'b' : tenant, name: 'Синтетический магазин ' + tenant,
       role: staff ? 'staff' : 'owner', operations,
+      ...(tenant === 'a' ? { extension_compatibility: platform } : {}),
     });
   }
   switch (path) {
@@ -49,13 +52,17 @@ const repositories = {
 };
 await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   const errors = [];
+  const catalogRequests = [];
+  page.on('request', request => {
+    if (/^https:\/\/gitsell\.(?:ru|tech)\//.test(request.url())) catalogRequests.push(request.url());
+  });
   const alerts = page.locator('main').getByRole('alert');
   page.on('pageerror', error => errors.push(error.message));
   await signIn('owner-a');
   await open('/shops/a');
   assert.equal(await page.getByRole('heading', { name: 'Синхронизации', exact: true }).count(), 1);
-  assert.equal(await page.getByRole('heading', { name: 'Тариф SaaS', exact: true }).count(), 1);
-  assert.equal(await page.locator('#hosting').getByText(/лимит неизвестен/).count(), 2);
+  assert.equal(await page.getByRole('heading', { name: 'Тариф SaaS', exact: true }).count(), Number(!onPrem));
+  if (!onPrem) assert.equal(await page.locator('#hosting').getByText(/лимит неизвестен/).count(), 2);
   assert.equal(await alerts.count(), 0);
   await page.getByRole('link', { name: 'Интеграции', exact: true }).click();
   await page.waitForURL('**' + route);
@@ -129,8 +136,26 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
 
+  await open(route + '?country=DE&compatible=1&lang=en');
+  assert.equal(await cards.count(), 1);
+  assert.match(await connector('connector.example').innerText(), /Versions are compatible/);
+  assert.match(await page.locator('main').innerText(), /Core HTTP API 0\.1\.45 · Connector API 1/);
+  if (onPrem) {
+    assert.match(await connector('connector.example').innerText(), /Review the publisher’s instructions/);
+    assert.equal(await page.getByRole('link', { name: 'Storefront catalog' }).getAttribute('href'), '/shops/a/appearance?lang=en');
+    for (const [label, url] of [
+      ['1sell · GitSell.ru', 'https://gitsell.ru/platform/1sell'], ['1sell · GitSell.tech', 'https://gitsell.tech/platform/1sell'],
+      ['Russian catalog', 'https://gitsell.ru/?platform=1sell'], ['International catalog', 'https://gitsell.tech/catalog/?platform=1sell'],
+    ]) assert.equal(await page.getByRole('link', { name: label, exact: true }).getAttribute('href'), url);
+    assert.deepEqual(catalogRequests, []);
+    const failed = page.waitForEvent('requestfailed', { predicate: request => request.url() === 'https://gitsell.tech/platform/1sell' });
+    await page.getByRole('link', { name: '1sell · GitSell.tech' }).click();
+    await failed;
+    await open(route + '?country=DE&compatible=1&lang=en');
+    assert.equal(await cards.count(), 1);
+  }
   await open(route + '?country=US');
-  assert.equal(await page.getByRole('article').count(), 1);
+  assert.equal(await cards.count(), 1);
   await open(route + '?country=US&category=marketplace');
   assert.equal(await page.getByText('По заданным фильтрам ничего не найдено.', { exact: true }).count(), 1);
 
@@ -142,6 +167,9 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   await signIn('owner-b');
   await open('/shops/b/integrations');
   assert.equal(await page.getByText('Синтетический магазин b', { exact: true }).count(), 1);
+  assert.match(await cards.first().innerText(), /Совместимость не подтверждена/);
+  await open('/shops/b/integrations?compatible=1');
+  assert.equal(await cards.count(), 0);
 
   await signIn('staff-a');
   await open('/shops/a');
@@ -171,13 +199,19 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
 
   const external = { ...data.connectors.find(item => item.id === 'connector.example'), name: { en: 'English-only connector' },
     permissions: ['readwrite', 'connector:future', 'future.read'], repository: 'https://github.com/example/public-repo' };
-  await writeFile(snapshot, JSON.stringify({ schema_version: 1, connectors: [external] }));
+  const future = { ...external, id: 'connector.future-version', name: { en: 'Future connector' },
+    compatibility: { ...external.compatibility, core: '^0.2.0' } };
+  await writeFile(snapshot, JSON.stringify({ schema_version: 1, connectors: [external, future] }));
   await open(route);
   const card = page.getByRole('article', { name: 'English-only connector', exact: true });
   assert.equal(await card.getByRole('heading').getAttribute('lang'), 'en');
   assert.doesNotMatch(await card.innerText(), /connector:future · Неизвестное право/);
   assert.match(await card.innerText(), /future.read · Неизвестное право/);
   assert.equal(await card.getByRole('link', { name: 'Репозиторий' }).getAttribute('href'), external.repository);
+  assert.match(await connector(future.id).innerText(), /Версии несовместимы/);
+  await open(route + '?compatible=1');
+  assert.equal(await cards.count(), 1);
+  assert.equal(await connector(future.id).count(), 0);
 
   for (const [content, message] of [
     ['{"schema_version":7,"connectors":[]}', /версия реестра интеграций не поддерживается/],

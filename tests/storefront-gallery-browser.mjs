@@ -11,13 +11,21 @@ const cards = [
   ['independent-demo', 'Независимая витрина', 'Independent Demo', 'Independent Demo', 'community'],
   ['future-layout', 'Будущая витрина', 'Future Layout', 'Future Demo', 'community', 'editorial', '#334455'],
 ].map(([id, ru, en, publisher, distribution, layout, accent]) => ({
-  id, version: '1.0.0', publisher, name: { ru, en }, description: { ru: 'Описание витрины', en: 'Storefront description' },
+  id, version: '1.0.0', publisher, name: { ru, en }, description: id === 'studio-pro' ? {
+    ru: 'Журнальная компоновка с акцентом индиго. Платный шаблон доступен только для просмотра.',
+    en: 'An editorial layout with an indigo accent. This paid template is available for preview only.',
+  } : { ru: 'Описание витрины', en: 'Storefront description' },
   countries: id === 'future-layout' ? ['US'] : [], languages: ['ru', 'en'],
   license: distribution === 'commercial' ? 'Commercial' : 'MIT', kind: layout ? 'template' : 'standalone', distribution,
   compatibility: id === 'future-layout' ? 'appearance-v2' : 'appearance-v1',
   preset: layout ? { theme: id === 'atelier-paper' ? 'soft' : 'classic', accent, layout } : null,
 }));
-const [starter, atelier] = cards;
+const [starter, atelier, studio] = cards;
+const platform = { core: '0.1.45', connector_api: '1', appearance: 'appearance-v1' };
+const onPrem = process.env.INTEGRATION_ACCESS_MODE === 'on-prem';
+let licensed = false;
+let installedStudio = studio;
+let reportVersions = true;
 const seed = {
   theme: 'classic', accent: '#2667bb', brand: 'Лавка Чайка', headline: 'Посуда ручной работы', description: 'Коллекция для дома',
   logo_url: '/media/a/logo.png', cover_url: '/media/a/cover.png', navigation: [{ target: 'catalog', label: 'Вся посуда' }],
@@ -48,13 +56,15 @@ const stub = createServer(async (req, res) => {
   if (!owner && !reader) return send(403, {});
   if (path === '/access') return send(200, {
     tenant_id: tenant, name: shop.name, role: owner ? 'owner' : 'staff', operations: owner ? operations : ['appearance.read'],
+    ...(reportVersions ? { extension_compatibility: platform } : {}),
   });
   if (path === '/appearance/storefronts') {
     if (catalogMode === 'old') return send(404, {});
     if (catalogMode === 'error') return send(503, {});
     if (catalogMode === 'empty') return send(200, { schema_version: 1, items: [] });
     if (catalogMode === 'unsupported') return send(200, { schema_version: 2, items: cards });
-    const items = catalogMode === 'removed' ? cards.filter(card => card !== atelier) : cards;
+    const items = (catalogMode === 'removed' ? cards.filter(card => card !== atelier) : cards)
+      .map(card => onPrem && card === studio ? { ...installedStudio, selectable: licensed && tenant === 'a' } : card);
     return send(200, { schema_version: 1, items });
   }
   const state = () => ({ ...shop, history: shop.history.map(({ version }) => ({ version, published_at: '2026-12-14T05:30:00Z' })),
@@ -69,10 +79,17 @@ const stub = createServer(async (req, res) => {
     if (conflict || expected_draft_version !== shop.draft_version) return send(409, {});
     assert.ok(!Object.hasOwn(settings, 'layout'));
     if (settings.storefront_id || settings.storefront_version) {
-      const card = cards.find(card => card.id === settings.storefront_id && card.version === settings.storefront_version);
-      if (!card || card.kind === 'standalone' || card.distribution === 'commercial' || card.compatibility !== 'appearance-v1') return send(422, {});
+      const card = (settings.storefront_id === studio.id ? [installedStudio] : cards)
+        .find(card => card.id === settings.storefront_id && card.version === settings.storefront_version);
+      if (!card || card.kind === 'standalone' || card.compatibility !== 'appearance-v1' ||
+          (card.distribution === 'commercial' && !(onPrem && licensed && tenant === 'a'))) {
+        return send(422, { error: { code: 'appearance_storefront_unavailable' } });
+      }
       assert.ok(settings.theme && settings.accent);
-    } else assert.ok(!Object.hasOwn(settings, 'storefront_id') && !Object.hasOwn(settings, 'storefront_version'));
+    } else if (Object.hasOwn(settings, 'storefront_id')) {
+      assert.equal(settings.storefront_id, null);
+      assert.equal(settings.storefront_version, null);
+    } else assert.ok(!Object.hasOwn(settings, 'storefront_version'));
     saves += 1;
     savedRequests.push(structuredClone(settings));
     shop.draft = settings;
@@ -82,6 +99,9 @@ const stub = createServer(async (req, res) => {
   if (path === '/appearance/publish' || path === '/appearance/restore') {
     if (body.expected_published_version !== shop.published_version || !body.confirmed) return send(409, {});
     if (path.endsWith('/publish') && body.draft_version !== shop.draft_version) return send(409, {});
+    if (path.endsWith('/publish') && shop.draft?.storefront_id === studio.id && (!licensed || tenant !== 'a')) {
+      return send(422, { error: { code: 'appearance_storefront_unavailable' } });
+    }
     shop.published = path.endsWith('/publish') ? shop.draft : body.target_version
       ? shop.history.find(item => item.version === body.target_version).settings : initialSettings();
     shop.published_version = randomUUID();
@@ -161,13 +181,16 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await label('Availability terms').selectOption('commercial');
   assert.equal(await page.getByRole('article').count(), 1);
   await button('Preview · Studio Pro').click();
-  await visible(dialog.getByText(/commercial template is not yet available/));
+  await visible(dialog.getByText(/Core has not confirmed/));
   assert.equal(await button('Choose for draft').count(), 0);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   await button('Clear filters').click();
   await label('Country').selectOption('US');
   assert.equal(await page.getByRole('article').count(), cards.length);
+  await label('Compatible versions only').check();
+  assert.equal(await page.getByRole('article').count(), cards.length - 1);
+  await label('Compatible versions only').uncheck();
   await button('Preview · Future Layout').click();
   await visible(dialog.getByText(/version is incompatible/));
   assert.equal(await button('Choose for draft').count(), 0);
@@ -234,6 +257,72 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(savedRequests.at(-1).theme, 'classic');
   assert.equal(shops.a.draft.brand, seed.brand);
 
+  if (onPrem) {
+    assert.equal(await page.getByRole('link', { name: '1sell · GitSell.tech', exact: true }).getAttribute('href'),
+      'https://gitsell.tech/platform/1sell');
+    catalogMode = 'ready';
+    licensed = true;
+    for (const version of ['1.0.0', '1.1.0']) {
+      installedStudio = { ...studio, version };
+      for (const [locale, notice] of [['ru', 'Доступ подтверждён для этого магазина'], ['en', 'Access confirmed for this shop']]) {
+        await open(path + '?lang=' + locale);
+        const card = page.getByRole('article', { name: studio.name[locale], exact: true });
+        await visible(card.getByText(notice, { exact: true }));
+        assert.equal(await card.getByText(version, { exact: true }).count(), 1);
+        assert.equal(await card.getByText(studio.description[locale], { exact: true }).count(), 0);
+      }
+    }
+    await button('Preview · Studio Pro').click();
+    await visible(dialog.getByText('Access confirmed for this shop'));
+    await button('Choose for draft').click();
+    await label('Accent color').fill('#457789');
+    await button('Save draft').click();
+    await visible(text('Draft saved.'));
+    await label('I reviewed this version in the preview').check();
+    await button('Publish draft').click();
+    await visible(text('Appearance published.'));
+    const licensedSettings = structuredClone(shops.a.published);
+    assert.equal(licensedSettings.storefront_id, studio.id);
+    assert.equal(licensedSettings.storefront_version, '1.1.0');
+    assert.equal(licensedSettings.accent, '#457789');
+    assert.deepEqual(licensedSettings.navigation, seed.navigation);
+
+    await signIn('reader');
+    await open(path + '?lang=en');
+    await button('Preview · Studio Pro').click();
+    await visible(dialog.getByText('Access confirmed for this shop'));
+    assert.equal(await button('Choose for draft').count(), 0);
+    await signIn('owner-b');
+    await open('/shops/b/appearance?lang=en');
+    await visible(page.getByRole('article', { name: studio.name.en }).getByText(studio.description.en));
+    await button('Preview · Studio Pro').click();
+    await visible(dialog.getByText(/Core has not confirmed/));
+    assert.equal(await button('Choose for draft').count(), 0);
+    assert.doesNotMatch(await page.content(), /Лавка Чайка/);
+
+    await signIn('owner-a');
+    await open(path + '?lang=en');
+    await label('Accent color').fill('#345678');
+    const previousSaves = saves;
+    licensed = false;
+    await button('Save draft').click();
+    await visible(text(/saved template version is unavailable/).first());
+    assert.equal(saves, previousSaves);
+    assert.deepEqual(shops.a.published, licensedSettings);
+    await open(path + '?lang=en');
+    await visible(text(/published template is unavailable/));
+    assert.equal(await page.getByRole('group', { name: 'Storefront preview' }).getAttribute('data-layout'), 'standard');
+    assert.ok(await button('Save draft').isDisabled());
+    await button('Use standard layout').click();
+    await button('Save draft').click();
+    await visible(text('Draft saved.'));
+    assert.equal(shops.a.draft.storefront_id, null);
+    assert.equal(shops.a.draft.storefront_version, null);
+    const { storefront_id, storefront_version, ...customization } = licensedSettings;
+    assert.deepEqual(shops.a.draft, { ...customization, storefront_id: null, storefront_version: null });
+    assert.deepEqual(shops.a.published, licensedSettings);
+  }
+
   await signIn('reader');
   await open(path + '?lang=en');
   await visible(text(/need appearance editing access/));
@@ -254,6 +343,16 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     assert.equal(await page.getByRole('article').count(), 0);
     assert.doesNotMatch(await page.content(), /Лавка Чайка/);
   }
+  catalogMode = 'ready';
+  reportVersions = false;
+  await open('/shops/b/appearance?lang=en');
+  await visible(text('Core did not report its appearance version.'));
+  await label('Compatible versions only').check();
+  await visible(text('No storefronts match these filters.'));
+  await label('Compatible versions only').uncheck();
+  await button('Preview · Starter Basic').click();
+  await visible(button('Choose for draft'));
+  await button('Close preview').click();
   catalogMode = 'old';
   await open('/shops/b/appearance?lang=en');
   await label('Shop name').fill('Legacy shop');

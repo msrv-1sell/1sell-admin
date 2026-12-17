@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import { connectorCompatibility, extensionPlatform } from '../src/app/extension-compatibility.ts';
 import { isKnownPermission } from '../src/app/integrations/copy.ts';
 import { connectorName, integrationFilters, matchingConnectors, parseRegistry } from '../src/app/integrations/registry.ts';
 
@@ -41,7 +42,7 @@ test('registry accepts an English-only name, other languages and declared future
   assert.deepEqual(match({ q: 'synthetic publisher', category: 'shipping' }), ['connector.external-example']);
   assert.deepEqual(match({ country: 'DE', category: 'erp' }), []);
   assert.deepEqual(integrationFilters({ lang: ['en'], category: 'other', country: 'ZZ', q: ['one', 'two'] }),
-    { locale: 'ru', country: '', category: '', search: '' });
+    { locale: 'ru', country: '', category: '', compatibleOnly: false, search: '' });
 });
 
 test('registry rejects unsupported versions, malformed or duplicate JSON and invalid connector entries', () => {
@@ -136,4 +137,29 @@ test('the offline import copies exact bytes, reports stale copies and preserves 
   await writeFile(source, '{broken');
   await assert.rejects(run(), /Registry is invalid/);
   assert.deepEqual(await readFile(dest), bytes);
+});
+
+
+test('connector compatibility uses only reported platform versions and interprets SemVer ranges', () => {
+  const versions = { core: '0.1.44', connector_api: '1', appearance: 'appearance-v1' };
+  const platform = extensionPlatform(versions);
+  assert.deepEqual(platform, { coreApi: '0.1.44', connectorApi: '1', appearance: 'appearance-v1' });
+  const check = (core, runtime = platform) => connectorCompatibility({ core, connector_api: '1' }, runtime);
+  for (const range of ['>=0.1.37 <0.2.0', '0.1.44', '^0.1.43', '~0.1.43', '0.1.x', '0.1.40 - 0.1.44', '0.0.5 || 0.1.44']) {
+    assert.equal(check(range), 'compatible', range);
+  }
+  for (const range of ['>0.1.44', '<0.1.44', '^0.0.43', '0.2.x']) assert.equal(check(range), 'incompatible', range);
+  for (const range of ['', 'not a range', '>=0.1.44 ||', '|| 0.1.44', '<=0.1.999999999999999999999999']) {
+    assert.equal(check(range), 'unknown', range);
+  }
+  assert.equal(check('>=0.1.45 <0.2.0', extensionPlatform({ ...versions, core: '0.1.45' })), 'compatible');
+  assert.equal(check('>=0.1.45 <0.2.0'), 'incompatible');
+  assert.equal(check('0.1.x', extensionPlatform({ ...versions, connector_api: '2' })), 'incompatible');
+  assert.equal(check('0.1.x', extensionPlatform({ ...versions, connector_api: 1 })), 'unknown');
+  assert.equal(check('0.1.x', extensionPlatform({ ...versions, core: 'draft' })), 'unknown');
+  assert.equal(check('0.1.x', extensionPlatform(undefined)), 'unknown');
+  assert.equal(check('>=0.1.44', extensionPlatform({ ...versions, core: '0.1.45-rc.1' })), 'incompatible');
+  assert.equal(check('>=0.1.45-rc.1 <0.1.45', extensionPlatform({ ...versions, core: '0.1.45-rc.1' })), 'compatible');
+  assert.equal(integrationFilters({ compatible: '1' }).compatibleOnly, true);
+  assert.equal(integrationFilters({ compatible: ['1', '0'] }).compatibleOnly, false);
 });

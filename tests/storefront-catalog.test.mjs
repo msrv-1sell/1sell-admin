@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { selectedStorefront, storefrontAvailability, storefrontCatalog, storefrontSelection } from '../src/app/storefront-catalog.ts';
+import { canSelectStorefront, selectedStorefront, storefrontAvailability, storefrontCatalog, storefrontCompatibility, storefrontSelection } from '../src/app/storefront-catalog.ts';
 
 const card = {
   id: 'outside-press', version: '1.2.3', publisher: 'Example Press',
@@ -34,4 +34,25 @@ test('selection requires the exact ID and version and only eligible templates ar
   assert.equal(storefrontAvailability({ ...card, distribution: 'commercial' }), 'commercial');
   assert.equal(storefrontAvailability({ ...card, compatibility: 'appearance-v2' }), 'incompatible');
   assert.equal(storefrontAvailability({ ...card, kind: 'standalone', preset: null }), 'standalone');
+});
+
+
+test('only the storefront version authorized by Core in on-prem can be selected as a paid template', () => {
+  const paid = { ...card, id: 'studio-pro', distribution: 'commercial' };
+  const projected = (entry, onPrem = true) => storefrontCatalog({ schema_version: 1, items: [entry] }, onPrem).items[0];
+  const allowed = projected({ ...paid, selectable: true });
+  assert.equal(storefrontAvailability(allowed, 'appearance-v1'), 'licensed');
+  assert.ok(canSelectStorefront(allowed, 'appearance-v1'));
+  assert.equal(storefrontAvailability(allowed, 'appearance-v2'), 'incompatible');
+  assert.equal(storefrontCompatibility(allowed), 'unknown');
+  assert.equal(canSelectStorefront(allowed), false);
+  assert.equal(selectedStorefront([allowed], { storefront_id: paid.id, storefront_version: '1.2.2' }), undefined);
+  for (const item of [paid, { ...paid, selectable: false }, { ...paid, selectable: 'true' }]) {
+    assert.equal(storefrontAvailability(projected(item), 'appearance-v1'), 'commercial');
+  }
+  assert.equal(storefrontAvailability(projected({ ...paid, selectable: true }, false), 'appearance-v1'), 'commercial');
+  assert.equal(storefrontAvailability(projected({ ...paid, kind: 'standalone', preset: null, selectable: true }), 'appearance-v1'), 'standalone');
+  assert.equal(storefrontCompatibility(card), 'unknown');
+  assert.equal(canSelectStorefront(card), true);
+  assert.equal(storefrontCompatibility(card, 'appearance-v1'), 'compatible');
 });

@@ -623,6 +623,30 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', base + '/hosting/invoices']);
   });
 
+  await t.test('standard storefront fallback clears both template fields and preserves appearance', async () => {
+    const base = `${prefix}/a/appearance`;
+    const fields = { theme: 'soft', accent: '#112233', brand: 'Brand', headline: 'Headline', description: 'Description',
+      logo_url: '/media/a/logo.webp', cover_url: '/media/a/cover.webp', navigation_catalog: 'Browse' };
+    reply = path => {
+      if (path === base + '/draft') return Response.json({});
+      if (path === base + '/publish') return Response.json({ error: { code: 'appearance_storefront_unavailable',
+        message: 'raw private details' } }, { status: 422 });
+      throw new Error('unexpected path ' + path);
+    };
+    const before = calls.length;
+    assert.match((await actions.changeAppearance('a', 'draft', 'en', {}, form({ ...fields, storefront_id: '' }))).message,
+      /choose an available template/);
+    assert.equal(calls.length, before);
+    assert.deepEqual(await actions.changeAppearance('a', 'draft', 'en', {},
+      form({ ...fields, storefront_id: '', storefront_version: '' })), { message: 'Draft saved.' });
+    const { navigation_catalog, ...preserved } = fields;
+    assert.deepEqual(JSON.parse(calls.at(-1)[2]), { expected_draft_version: null, settings: {
+      ...preserved, storefront_id: null, storefront_version: null, navigation: [{ target: 'catalog', label: navigation_catalog }],
+    } });
+    assert.deepEqual(await actions.changeAppearance('a', 'publish', 'en', {}, form({ confirmed: 'on' })),
+      { message: 'The saved template version is unavailable. Choose another template to continue.' });
+  });
+
   await t.test('required billing rejects old invoice submissions before sending any creation request', async task => {
     const old = process.env.SAAS_LEGAL_MODE;
     task.after(() => {

@@ -5,7 +5,7 @@ export { orderChannels } from './order-channels';
 export { orderStatusLabel } from './order-status';
 
 export type Shop = { tenant_id: string; name: string; role: 'owner' | 'staff' };
-export type Access = Shop & { operations: string[]; order_read_channels?: string[] };
+export type Access = Shop & { operations: string[]; order_read_channels?: string[]; extension_compatibility?: unknown };
 type CatalogGalleryItem = { id: string; preview_url: string | null; kind: 'image' | 'video'; alt?: string | null };
 export type CatalogGallery = {
   version: string;

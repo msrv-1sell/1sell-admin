@@ -346,7 +346,10 @@ th[scope="row"] { overflow-wrap: anywhere; }
 }
 .integration-filters label { min-width: 0; }
 .integration-filters label:first-child { flex: 1 1 12rem; }
-.integration-filters :is(input, select) { box-sizing: border-box; min-width: 0; width: 100%; }
+.integration-filters :is(input:not([type="checkbox"]), select) { box-sizing: border-box; min-width: 0; width: 100%; }
+.extension-filter-check { display: flex; align-items: center; gap: .45rem; }
+.extension-catalog-links { gap: .45rem 1rem; }
+.extension-catalog-links span { display: flex; flex-wrap: wrap; gap: .35rem .65rem; }
 .integration-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .integration-card {
   padding: 1rem; border: 1px solid #cbd6e3; border-radius: .5rem; background: white; overflow-wrap: anywhere;

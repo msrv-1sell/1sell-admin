@@ -1,4 +1,5 @@
 import type { Appearance, StorefrontLayout, StorefrontSelection } from './appearance-data';
+import type { Compatibility } from './extension-compatibility';
 
 export type AppearanceLocale = 'ru' | 'en';
 export const storefrontKinds = ['template', 'standalone'] as const;
@@ -21,7 +22,10 @@ export type Storefront = {
   distribution: StorefrontDistribution;
   compatibility: string;
   preset: Preset | null;
+  selectable?: boolean;
 };
+
+type StorefrontWire = Omit<Storefront, 'selectable'> & { selectable?: unknown };
 
 export type StorefrontCatalog = { state: 'ready'; items: Storefront[] } |
   { state: 'old' | 'unavailable' | 'unsupported' | 'denied' };
@@ -58,9 +62,10 @@ function preset(value: unknown): value is Preset {
     (value.layout === 'standard' || value.layout === 'editorial');
 }
 
-function storefront(value: unknown): value is Storefront {
-  return objectWith(value, ['id', 'version', 'publisher', 'name', 'description', 'countries', 'languages',
-    'license', 'kind', 'distribution', 'compatibility', 'preset']) &&
+function storefront(value: unknown): value is StorefrontWire {
+  const keys = ['id', 'version', 'publisher', 'name', 'description', 'countries', 'languages',
+    'license', 'kind', 'distribution', 'compatibility', 'preset'] as const;
+  return (objectWith(value, keys) || objectWith(value, [...keys, 'selectable'])) &&
     matches(value.id, idPattern) && matches(value.version, versionPattern) &&
     nonempty(value.publisher) && localized(value.name) && localized(value.description) &&
     codeList(value.countries, countryPattern) && codeList(value.languages, languagePattern) && value.languages.length > 0 &&
@@ -69,12 +74,14 @@ function storefront(value: unknown): value is Storefront {
     (value.distribution === 'builtin' || value.distribution === 'community' || value.distribution === 'commercial');
 }
 
-export function storefrontCatalog(value: unknown): StorefrontCatalog {
+export function storefrontCatalog(value: unknown, onPrem = false): StorefrontCatalog {
   if (!objectWith(value, ['schema_version', 'items'])) return { state: 'unavailable' };
   if (value.schema_version !== 1) return { state: 'unsupported' };
   if (!Array.isArray(value.items) || !value.items.every(storefront) ||
       new Set(value.items.map(item => item.id)).size !== value.items.length) return { state: 'unavailable' };
-  return { state: 'ready', items: value.items };
+  return { state: 'ready', items: value.items.map(({ selectable, ...card }) =>
+    onPrem && card.kind === 'template' && card.distribution === 'commercial' && selectable === true
+      ? { ...card, selectable } : card) };
 }
 
 export function appearanceLocale(value: unknown): AppearanceLocale {
@@ -89,8 +96,23 @@ export function selectedStorefront(items: Storefront[], settings: Appearance) {
   return items.find(item => item.id === settings.storefront_id && item.version === settings.storefront_version);
 }
 
-export function storefrontAvailability(item: Storefront) {
+export function storefrontCompatibility(item: Storefront, installedAppearance?: string): Compatibility {
+  if (item.compatibility !== 'appearance-v1') return 'incompatible';
+  if (!installedAppearance) return 'unknown';
+  return installedAppearance === item.compatibility ? 'compatible' : 'incompatible';
+}
+
+export function storefrontAvailability(item: Storefront, installedAppearance?: string) {
   if (item.kind === 'standalone') return 'standalone';
-  if (item.distribution === 'commercial') return 'commercial';
-  return item.compatibility === 'appearance-v1' ? 'available' : 'incompatible';
+  const compatibility = storefrontCompatibility(item, installedAppearance);
+  if (compatibility === 'incompatible') return 'incompatible';
+  if (item.distribution === 'commercial') {
+    return compatibility === 'compatible' && item.selectable === true ? 'licensed' : 'commercial';
+  }
+  return 'available';
+}
+
+export function canSelectStorefront(item: Storefront, installedAppearance?: string) {
+  const availability = storefrontAvailability(item, installedAppearance);
+  return availability === 'available' || availability === 'licensed';
 }

@@ -5,14 +5,18 @@ import type { AgentSettings } from '../../../agent-panel-data';
 import { appearanceCopy, appearanceError } from '../../../appearance-copy';
 import type { AppearanceEditor } from '../../../appearance-data';
 import { checkAccess, core, CoreError, sellerToken, shopApi, shopHref } from '../../../core';
+import { ExtensionCatalogLinks } from '../../../extension-catalog-links';
+import { extensionPlatform } from '../../../extension-compatibility';
+import { isOnPremInstallation } from '../../../installation-mode';
+import { countryOptions } from '../../../integrations/registry';
 import {
-  appearanceLocale, selectedStorefront, storefrontAvailability, storefrontCatalog, type StorefrontCatalog,
+  appearanceLocale, canSelectStorefront, selectedStorefront, storefrontCatalog, type StorefrontCatalog,
 } from '../../../storefront-catalog';
 import { AppearanceWorkspace } from './workspace';
 
-async function readCatalog(shop: string, token: string): Promise<StorefrontCatalog> {
+async function readCatalog(shop: string, token: string, onPrem: boolean): Promise<StorefrontCatalog> {
   try {
-    return storefrontCatalog(await core<unknown>(shop + '/appearance/storefronts', { token }));
+    return storefrontCatalog(await core<unknown>(shop + '/appearance/storefronts', { token }), onPrem);
   } catch (error) {
     const status = error instanceof CoreError ? error.status : undefined;
     if (status === 404 || status === 405 || status === 501) return { state: 'old' };
@@ -26,6 +30,7 @@ export default async function AppearancePage({ params, searchParams }: {
 }) {
   const [{ tenant }, query] = await Promise.all([params, searchParams]);
   const locale = appearanceLocale(query.lang);
+  const onPrem = isOnPremInstallation();
   const copy = appearanceCopy[locale];
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });
   const href = shopHref(tenant);
@@ -36,11 +41,12 @@ export default async function AppearancePage({ params, searchParams }: {
     const canWrite = access.operations.includes('appearance.write');
     const [state, catalog, assistant] = await Promise.all([
       core<AppearanceEditor>(shop + '/appearance', { token }),
-      readCatalog(shop, token),
+      readCatalog(shop, token, onPrem),
       canWrite ? core<AgentSettings>(shop + '/assistant', { token }).catch(() => undefined) : undefined,
     ]);
     if (catalog.state === 'denied') throw new CoreError(403);
-    return { state, catalog, name: access.name, canWrite,
+    return { state, catalog, name: access.name, canWrite, canSeeIntegrations: access.operations.includes('integrations.manage'),
+      installedAppearance: extensionPlatform(access.extension_compatibility).appearance,
       canPublish: access.operations.includes('appearance.publish'), canSuggest: assistant?.can_suggest_appearance === true };
   }).catch(error => ({ error: appearanceError(copy, error instanceof CoreError ? error.status : undefined) }));
 
@@ -50,12 +56,14 @@ export default async function AppearancePage({ params, searchParams }: {
     <p role="alert">{editor.error}</p>
   </main>;
 
-  const { state, catalog, name, canWrite, canPublish, canSuggest } = editor;
+  const { state, catalog, name, canWrite, canPublish, canSuggest, canSeeIntegrations, installedAppearance } = editor;
   const items = catalog.state === 'ready' ? catalog.items : [];
   const draftCard = state.draft ? selectedStorefront(items, state.draft) : undefined;
   const publishedCard = state.published ? selectedStorefront(items, state.published) : undefined;
   const unavailableDraft = catalog.state === 'ready' && !!state.draft?.storefront_id &&
-    (!draftCard || storefrontAvailability(draftCard) !== 'available');
+    (!draftCard || !canSelectStorefront(draftCard, installedAppearance));
+  const unavailablePublished = catalog.state === 'ready' && !!state.published?.storefront_id &&
+    (!publishedCard || !canSelectStorefront(publishedCard, installedAppearance));
   const draftVersion = <input type="hidden" name="draft_version" value={state.draft_version ?? ''} readOnly />;
   const publishedVersion = <input type="hidden" name="published_version" value={state.published_version ?? ''} readOnly />;
 
@@ -63,18 +71,22 @@ export default async function AppearancePage({ params, searchParams }: {
     <nav>
       <Link href={href}>{copy.back}</Link>
       {canSuggest && <Link href={href + '#seller-assistant'}>{copy.assistant}</Link>}
+      {onPrem && canSeeIntegrations && <Link href={`${href}/integrations?lang=${locale}`} prefetch={false}>{copy.integrations}</Link>}
       <Link href={href + '/appearance?lang=' + (locale === 'ru' ? 'en' : 'ru')} lang={locale === 'ru' ? 'en' : 'ru'}
         aria-label={copy.language + ' · ' + (locale === 'ru' ? 'English' : 'Русский')}>
         {locale === 'ru' ? 'English' : 'Русский'}
       </Link>
     </nav>
     <header className="appearance-page-header"><h1>{copy.title}</h1><p>{name}</p></header>
+    {onPrem && <ExtensionCatalogLinks locale={locale} />}
     <AppearanceWorkspace key={tenant + '/' + locale} state={state} catalog={catalog} tenant={tenant}
-      locale={locale} shopName={name} canWrite={canWrite} canSuggest={canSuggest} />
+      locale={locale} shopName={name} canWrite={canWrite} canSuggest={canSuggest} onPrem={onPrem}
+      installedAppearance={installedAppearance} countries={countryOptions(locale)} />
     <section aria-labelledby="appearance-publishing-title">
       <h2 id="appearance-publishing-title">{copy.publishing}</h2>
       <p>{state.published_version ? copy.publishedInUse : copy.defaultInUse}
-        {publishedCard && <> <strong>{publishedCard.name[locale]}</strong></>}</p>
+        {publishedCard && !unavailablePublished && <> <strong>{publishedCard.name[locale]}</strong></>}</p>
+      {onPrem && unavailablePublished && <p role="status">{copy.publishedFallback}</p>}
       {canPublish && unavailableDraft && <p>{copy.unavailableSelection}</p>}
       {canPublish && state.draft && <ActionForm action={changeAppearance.bind(null, tenant, 'publish', locale)}
         submit={copy.publish} disabled={unavailableDraft}>
