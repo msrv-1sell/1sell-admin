@@ -133,6 +133,7 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   await ozon.getByRole('link', { name: connect('ru') }).click();
   await initialStatus;
   await button('Получить одноразовый код').waitFor();
+  await page.getByText(/^Получите код для этого магазина/).waitFor();
   const beforeOrigin = calls.length;
   assert.equal((await post({ operation: 'start' }, ozonProduct, 'a', false)).status(), 403);
   assert.equal(calls.length, beforeOrigin);
@@ -190,7 +191,14 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   first.bought = true;
   await button('Проверить подключение').click();
   await status('Привязка подписки подтверждена.').waitFor();
-  await page.getByText('Запуск расширения ожидает отдельной проверки.').waitFor();
+  await page.getByText('Для запуска расширения нужна отдельная проверка.').waitFor();
+  assert.equal(await page.getByText(/^Получите код для этого магазина/).count(), 0);
+  assert.equal(await subscriptions.count(), 0);
+  assert.equal(await button('Получить одноразовый код').count(), 0);
+  assert.equal(await button('Проверить подключение').count(), 0);
+  await button('Обновить статус').focus();
+  assert.ok(await button('Обновить статус').evaluate(node => node === document.activeElement && node.classList.contains('shop-secondary')));
+  await capture('connector-confirmed-390');
   assert.equal(await page.getByText('Подписка действует до', { exact: false }).locator('time').getAttribute('datetime'), first.purchaseExpires);
   const repeat = await post({ operation: 'confirm', assignment_id: first.assignment_id });
   assert.equal((await repeat.json()).status, 'confirmed');
@@ -241,6 +249,11 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   studioAttempt.bought = true;
   await button('Verify connection').click();
   await status('The subscription link is verified.').waitFor();
+  await page.getByText('A separate check is required before the extension can run.').waitFor();
+  assert.equal(await page.getByText(/^Get a code for this shop/).count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'My subscriptions on GitSell.ru' }).count(), 0);
+  assert.equal(await button('Verify connection').count(), 0);
+  await button('Refresh status').waitFor();
   await capture('studio-confirmed-1440');
   await open('/shops/a/appearance?lang=en');
   await appearanceStudio.getByText('Preview only.', { exact: false }).waitFor();

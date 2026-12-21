@@ -21,8 +21,8 @@ export default async function ExtensionEnrollmentPage({ params, searchParams }: 
   }));
   const base = shopHref(tenant) + '/integrations';
   return <main className="extension-enrollment-page" lang={locale}>
-    <nav><Link href={`${base}?center=1&lang=${locale}`} prefetch={false}>{copy.back}</Link></nav>
-    <h1>{copy.title}</h1>
+    <nav><Link className="shop-secondary" href={`${base}?center=1&lang=${locale}`} prefetch={false}>{copy.back}</Link></nav>
+    <h1>{copy.pageTitle}</h1>
     {'error' in result ? <p role="alert">{result.error}</p> : <>
       <h2>{info[locale]}</h2>
       <p>{result.shop.name}</p>

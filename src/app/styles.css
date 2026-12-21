@@ -54,6 +54,11 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
   text-decoration: none; font-weight: 650; line-height: 1.35;
 }
 .shop-primary:hover { background: #173a59; }
+.shop-secondary {
+  display: inline-block; padding: .6rem .8rem; border: 1px solid #aebfd0; border-radius: .45rem;
+  color: #204e79; background: white; text-decoration: none; font-weight: 650; line-height: 1.35;
+}
+.shop-secondary:hover:not(:disabled) { background: #edf4fa; }
 .shop-workspace :focus-visible { outline: 2px solid #205f9b; outline-offset: 3px; }
 .shop-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .65rem;
   margin: 1.25rem 0; padding: 0; list-style: none; }
@@ -496,6 +501,10 @@ th[scope="row"] { overflow-wrap: anywhere; }
   border: 1px solid #8da1b7; border-radius: .35rem; word-break: break-all;
 }
 .extension-enrollment .center-card-actions { align-items: center; }
+.extension-enrollment-page :focus-visible { outline: 2px solid #205f9b; outline-offset: 3px; }
+.extension-enrollment :is(button.shop-primary, button.shop-secondary) { font-family: inherit; font-size: inherit; }
+.extension-enrollment button.shop-primary { border: 1px solid transparent; }
+.extension-enrollment-confirmed { color: #176049; font-weight: 700; }
 .extension-enrollment button:disabled { opacity: .65; cursor: default; }
 .center-storefront .storefront-thumbnail { margin-bottom: .75rem; }
 .extension-center :focus-visible { outline: 2px solid #205f9b; outline-offset: 3px; }

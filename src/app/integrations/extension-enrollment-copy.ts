@@ -1,6 +1,7 @@
 export const extensionEnrollmentCopy = {
   ru: {
     title: 'Подключить в 1sell', back: 'К центру расширений', unavailable: 'Подключение сейчас недоступно.',
+    pageTitle: 'Подключение в 1sell',
     catalogHelp: 'Для магазина в 1sell можно проверить привязку подписки. Цены, наличие и условия скачивания указаны на GitSell.ru.',
     denied: 'Для подключения нужны права владельца этого магазина.', signedOut: 'Войдите снова и откройте нужный магазин.',
     intro: 'Получите код для этого магазина. В «Моих подписках» на GitSell.ru выберите подписку и вставьте код. Затем вернитесь сюда. Проверка закрепит подходящую подписку за этим магазином.',
@@ -13,12 +14,13 @@ export const extensionEnrollmentCopy = {
     expired: 'Срок одноразового кода истёк. Получите новый код.',
     confirmed: 'Привязка подписки подтверждена.',
     subscriptionDeadline: 'Подписка действует до',
-    awaitingIssuance: 'Запуск расширения ожидает отдельной проверки.',
+    awaitingIssuance: 'Для запуска расширения нужна отдельная проверка.',
     revoked: 'Доступ к расширению отозван.',
     rejected: 'Запрос подключения больше недействителен.', slow: 'Слишком много запросов. Попробуйте позже.',
   },
   en: {
     title: 'Connect in 1sell', back: 'Back to extension center', unavailable: 'Connection is currently unavailable.',
+    pageTitle: 'Connecting an extension',
     catalogHelp: 'You can verify a subscription link for this 1sell shop. See GitSell.ru for pricing, availability, and download terms.',
     denied: 'You need owner access to connect an extension for this shop.', signedOut: 'Sign in again and open the correct shop.',
     intro: 'Get a code for this shop. Open My subscriptions on GitSell.ru, select the subscription and paste the code. Then return here. Verification links a matching subscription to this shop.',
@@ -31,7 +33,7 @@ export const extensionEnrollmentCopy = {
     expired: 'The one-time code expired. Get a new code.',
     confirmed: 'The subscription link is verified.',
     subscriptionDeadline: 'Subscription valid until',
-    awaitingIssuance: 'The extension still requires a separate check before it can run.',
+    awaitingIssuance: 'A separate check is required before the extension can run.',
     revoked: 'Access to the extension has been revoked.',
     rejected: 'This connection request is no longer valid.', slow: 'Too many requests. Try again later.',
   },

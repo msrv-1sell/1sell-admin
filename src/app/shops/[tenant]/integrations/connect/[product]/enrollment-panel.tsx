@@ -148,15 +148,17 @@ export function EnrollmentPanel({ endpoint, locale }: { endpoint: string; locale
   const code = attempt?.status === 'pending' ? attempt.code : undefined;
   const canStart = error !== 'denied' && error !== 'signedOut' && (!attempt ||
     attempt.status === 'expired' || attempt.status === 'revoked' || (!code && attempt.status === 'pending'));
+  const showIntro = attempt?.status === 'pending' || (canStart && !attempt && !pending && !error);
   return <section className="extension-enrollment">
-    <p>{copy.intro}</p>
+    {showIntro && <p>{copy.intro}</p>}
     {error && <p role="alert">{copy[error]}</p>}
     {pending && <p role="status">{pending === 'start' ? copy.creating : copy.checking}</p>}
-    {!pending && !error && attempt && <p role="status">{copy[attempt.status]}</p>}
+    {!pending && !error && attempt && <p role="status" className={attempt.status === 'confirmed' ? 'extension-enrollment-confirmed' : undefined}>
+      {copy[attempt.status]}</p>}
     {code && attempt?.expires_at && <div className="extension-enrollment-code">
       <label>{copy.code}<textarea ref={codeField} readOnly rows={3} value={code} translate="no" spellCheck={false} autoComplete="off" /></label>
       <p>{copy.deadline} <time dateTime={attempt.expires_at}>{deadlineFormat.format(new Date(attempt.expires_at))} UTC</time></p>
-      <button type="button" disabled={!!pending} onClick={() => void copyCode()}>{copy.copy}</button>
+      <button className="shop-secondary" type="button" disabled={!!pending} onClick={() => void copyCode()}>{copy.copy}</button>
       {copyState && <p role="status">{copy[copyState]}</p>}
     </div>}
     {attempt?.status === 'confirmed' && !pending && <>
@@ -167,10 +169,11 @@ export function EnrollmentPanel({ endpoint, locale }: { endpoint: string; locale
     <div className="center-card-actions">
       {canStart && <button className="shop-primary" type="button" disabled={!!pending} onClick={() => void run('start')}>
         {attempt ? copy.restart : copy.create}</button>}
-      {attempt?.status === 'pending' && <a href={gitSellSubscriptions} target="_blank" rel="noopener noreferrer">{copy.subscriptions}</a>}
-      {attempt?.awaitingConfirmation && (attempt.status === 'pending' || attempt.status === 'unavailable') && <button type="button" disabled={!!pending}
+      {attempt?.status === 'pending' && <a className="shop-secondary" href={gitSellSubscriptions} target="_blank" rel="noopener noreferrer">{copy.subscriptions}</a>}
+      {attempt?.awaitingConfirmation && (attempt.status === 'pending' || attempt.status === 'unavailable') && <button className="shop-primary" type="button" disabled={!!pending}
         onClick={() => void run('confirm')}>{copy.check}</button>}
-      {attempt && attempt.status !== 'pending' && <button type="button" disabled={!!pending} onClick={() => void run('status')}>{copy.refresh}</button>}
+      {attempt && attempt.status !== 'pending' && <button className="shop-secondary" type="button" disabled={!!pending}
+        onClick={() => void run('status')}>{copy.refresh}</button>}
     </div>
   </section>;
 }
