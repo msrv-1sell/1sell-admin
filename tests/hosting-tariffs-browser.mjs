@@ -150,7 +150,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
       assert.match(await card.innerText(), /Оплачен[\s\S]*500\s000[\s\S]*290,00\s*₽/);
       await intact(card.locator('.hosting-pack-number strong, dd:not(:has(span, time)), .hosting-amount, time'));
     } else assert.equal(await packs.getByRole('table').count(), 1);
-    assert.equal(await page.getByRole('link', { name: 'Оформление витрины' }).count(), 1);
+    const menu = page.locator('.shop-menu-toggle');
+    if (await menu.isVisible()) await menu.click();
+    await page.getByRole('link', { name: 'Оформление витрины', exact: true }).waitFor();
+    if (await menu.isVisible()) await menu.click();
     await capture('hosting-' + width);
   }
 
