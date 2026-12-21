@@ -78,6 +78,24 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 .shop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; }
 .shop-provider-summary { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .shop-provider-summary dt { font-weight: 700; }.shop-provider-summary dd { margin-inline-start: 0; color: #43566f; }
+.manual-payment-methods, .manual-payment-method { display: grid; align-items: start; min-inline-size: 0; }
+.manual-payment-methods > legend, .manual-payment-method > legend { padding: 0; font-weight: 650; }
+.manual-payment-method { margin: 0; border-top: 1px solid #d5e0ec; padding-block-start: .45rem; }
+.manual-payment-method > legend { padding-inline-end: .5rem; }
+.manual-payment-method p { margin: 0; color: #43566f; }
+.manual-payment-method :is(input[type="number"], textarea) {
+  box-sizing: border-box; border: 1px solid #8da1b7; border-radius: .35rem; padding: .5rem .65rem;
+  color: #172436; font: inherit; background: white;
+}
+.manual-payment-method input[type="number"] { inline-size: 7rem; }
+.manual-payment-method textarea { width: 100%; max-width: 38rem; resize: vertical; }
+.manual-payment-methods > button { justify-self: start; }
+.manual-payment-methods > button:disabled { opacity: .65; cursor: default; }
+.manual-payment-confirmation { padding: .75rem; border: 1px solid #cbd6e3; border-radius: .45rem; }
+.manual-payment-confirmation > summary { color: #164b98; font-weight: 650; }
+.manual-payment-confirmation fieldset { display: grid; justify-items: start; }
+.manual-payment-confirmation fieldset p { margin: 0; }
+.manual-payment-confirmation strong { white-space: nowrap; }
 @media (max-width: 52rem) {
   .shop-layout { grid-template-columns: minmax(0, 1fr); gap: .85rem; }
   .shop-menu .shop-menu-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }

@@ -30,6 +30,7 @@ const orderStatus = await load('../src/app/order-status.ts', {});
 const syncDetailData = await load('../src/app/sync-detail-data.ts', { './order-channels': orderChannels });
 const agentPanelData = await load('../src/app/agent-panel-data.ts', {});
 const utcWireDate = await load('../src/app/utc-wire-date.ts', {});
+const manualPaymentData = await load('../src/app/manual-payment-data.ts', { './utc-wire-date': utcWireDate });
 
 test('seller BFF enforces the shop boundary and minimizes PSP and export requests', async t => {
   const calls = [];
@@ -1037,6 +1038,61 @@ test('payment discrepancy journal scopes read-only filters and output to an auth
   }
 });
 
+test('manual payment settings reject incomplete wire data and invalid edits', () => {
+  const { projectManualPaymentSettings, readManualPaymentForm } = manualPaymentData;
+  const defaults = { version: 1, on_receipt: { enabled: true, reserve_hours: 24 },
+    bank_transfer: { enabled: false, reserve_hours: 72, instructions: null, require_confirmation_before_packing: true } };
+  assert.deepEqual(projectManualPaymentSettings({ ...defaults, private: 'discarded' }), {
+    ...defaults, bank_transfer: { ...defaults.bank_transfer, instructions: '' },
+  });
+  for (const result of [null, {}, { ...defaults, version: 0 }, { ...defaults, version: '1' },
+    { ...defaults, on_receipt: { enabled: false, reserve_hours: 24 } },
+    { ...defaults, on_receipt: { enabled: true, reserve_hours: '24' } },
+    { ...defaults, bank_transfer: { ...defaults.bank_transfer, enabled: true, instructions: ' ' } },
+    { ...defaults, bank_transfer: { ...defaults.bank_transfer, instructions: 'a'.repeat(4001) } }]) {
+    assert.equal(projectManualPaymentSettings(result), undefined);
+  }
+  const fields = { receipt_enabled: 'on', receipt_hours: '1', transfer_enabled: 'on', transfer_hours: '720',
+    transfer_instructions: '  Синтетическая инструкция.  ', transfer_confirmation: 'on' };
+  assert.deepEqual(readManualPaymentForm(form(fields)).methods, {
+    on_receipt: { enabled: true, reserve_hours: 1 },
+    bank_transfer: { enabled: true, reserve_hours: 720, instructions: 'Синтетическая инструкция.', require_confirmation_before_packing: true },
+  });
+  for (const invalid of [{ receipt_enabled: '', transfer_enabled: '' }, { receipt_hours: 0 },
+    { transfer_hours: 721 }, { receipt_hours: '1.5' }, { receipt_hours: '1e2' },
+    { transfer_instructions: ' ' }, { transfer_instructions: '🧾'.repeat(4001) }]) {
+    assert.equal(typeof readManualPaymentForm(form({ ...fields, ...invalid })).error, 'string');
+  }
+  assert.ok(readManualPaymentForm(form({ ...fields, transfer_instructions: '🧾'.repeat(4000) })).methods);
+});
+
+test('manual payment projection keeps authorized facts and respects the reservation lifecycle', () => {
+  const { projectOrderManualPayment, formatManualPaymentAmount } = manualPaymentData;
+  const reserve_until = new Date(Date.now() + 120_000).toISOString();
+  const oldDeadline = '2000-01-01T00:00:00+00:00';
+  const snapshot = { method: 'on_receipt', settings_version: 2, reserve_hours: 24, reserve_until,
+    reservation_state: 'active', status: 'pending', require_confirmation_before_packing: false,
+    amount: '12345678901234567.89', currency: 'RUB', confirmed_at: null, instructions: 'discarded', operator: 'discarded' };
+  const data = (newFields = {}) => ({ order_id: 'a', can_confirm: true, capabilities: { 'orders.manual_payment.confirm': true },
+    manual_payment: { ...snapshot, ...newFields } });
+  const read = newFields => projectOrderManualPayment(data(newFields), 'a');
+  assert.equal(projectOrderManualPayment(data(), 'b'), undefined);
+  assert.equal(read().canConfirm, true);
+  assert.equal(projectOrderManualPayment({ ...data(), capabilities: {} }, 'a').canConfirm, false);
+  assert.equal(projectOrderManualPayment({ ...data(), capabilities: { 'orders.manual_payment.confirm': false } }, 'a').canConfirm, false);
+  assert.equal(read().payment.instructions, undefined);
+  assert.equal(read().payment.operator, undefined);
+  assert.equal(formatManualPaymentAmount(read().payment).replace(/\s/g, ' '), '12 345 678 901 234 567,89 ₽');
+  assert.equal(read({ reserve_until: oldDeadline }).canConfirm, false);
+  assert.equal(read({ reserve_until: oldDeadline, reservation_state: 'consumed' }).canConfirm, true);
+  assert.equal(read({ reservation_state: 'released' }).canConfirm, false);
+  assert.equal(read({ status: 'confirmed', confirmed_at: oldDeadline }).canConfirm, false);
+  assert.equal(read({ status: 'confirmed' }), undefined);
+  assert.equal(read({ amount: 10 }), undefined);
+  assert.equal(read({ amount: '0.00' }).canConfirm, false);
+  assert.equal(read({ reserve_until: '2027-02-31T00:00:00Z' }), undefined);
+});
+
 test('seller order detail renders refunds from each authorized Core response', async t => {
   const previous = process.env.CORE_BASE_URL;
   process.env.CORE_BASE_URL = 'http://127.0.0.1';
@@ -1089,9 +1145,14 @@ test('seller order detail renders refunds from each authorized Core response', a
     '../../../actions': { changeShop() {} },
     '../../../action-form': { ActionForm: ({ submit }) => createElement('button', null, submit) },
     '../../../installation-mode': { isOnPremInstallation: () => false },
+    '../../../manual-payment-actions': { confirmOrderManualPayment() {} },
+    '../../../manual-payment-data': manualPaymentData,
+    '../../../manual-payment-server': { hasManualCheckout: () => false },
     '../../../utc-wire-date': utcWireDate,
     './shipment-panel': { ShipmentPanel: () => null },
     './reserved-packing-form': { ReservedPackingForm: () => assert.fail('Unexpected reservation form') },
+    './manual-payment-confirmation': { ManualPaymentConfirmation: () => assert.fail('Unexpected confirmation') },
+    './manual-payment-summary': { ManualPaymentSummary: () => assert.fail('Unexpected payment snapshot') },
   });
   const render = async (tenant = 'a', id = 'a-order') => renderToStaticMarkup(await OrderPage({
     params: Promise.resolve({ tenant }), searchParams: Promise.resolve({ id }),

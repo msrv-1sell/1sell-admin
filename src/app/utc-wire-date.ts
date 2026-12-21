@@ -4,3 +4,5 @@ export function isUtcWireDate(value: unknown): value is string {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
 }
+
+export const utcDeadline = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });

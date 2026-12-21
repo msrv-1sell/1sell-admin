@@ -4,6 +4,9 @@ import { changeShop } from '../../../actions';
 import { isOnPremInstallation } from '../../../installation-mode';
 import { orderChannelNames } from '../../../integrations/local-registry';
 import { readShipment } from '../../../integrations/cdek-shipment-server';
+import { confirmOrderManualPayment } from '../../../manual-payment-actions';
+import { formatManualPaymentAmount } from '../../../manual-payment-data';
+import { isOrderOwner, hasManualCheckout, readOrderManualPayment } from '../../../manual-payment-server';
 import { additionalOrderReadChannels, canReadOrderSource, orderReadFilter, orderSourceLabel } from '../../../order-channels';
 import { marketplaceChannels, syncDetailOperations, validSyncId } from '../../../sync-detail-data';
 import { isUtcWireDate } from '../../../utc-wire-date';
@@ -13,6 +16,8 @@ import {
 } from '../../../core';
 import { ShipmentPanel } from './shipment-panel';
 import { ReservedPackingForm } from './reserved-packing-form';
+import { ManualPaymentConfirmation } from './manual-payment-confirmation';
+import { ManualPaymentSummary } from './manual-payment-summary';
 
 type SellerOrderDetail = {
   id: string;
@@ -44,13 +49,13 @@ const paymentLabels: Record<string, string> = {
   cancelled: 'Отменён', failed: 'Не прошёл', refunded: 'Возвращён',
 };
 
-async function readPackingDeadline(tenant: string, orderId: string, token: string) {
+async function readPackingEligibility(tenant: string, orderId: string, token: string) {
   const query = new URLSearchParams({ order_id: orderId });
   const eligibility = await core<{ can_pack?: unknown; expires_at?: unknown } | null>(
     `${shopApi(tenant)}/orders/packing-eligibility?${query}`, { token, timeout: 3000 },
   );
-  if (eligibility?.can_pack === true && isUtcWireDate(eligibility.expires_at) && Date.parse(eligibility.expires_at) > Date.now()) {
-    return eligibility.expires_at;
+  if (eligibility?.can_pack === true && (eligibility.expires_at === null || isUtcWireDate(eligibility.expires_at))) {
+    return { expiresAt: eligibility.expires_at };
   }
   return null;
 }
@@ -99,20 +104,23 @@ export default async function OrderPage({ params, searchParams }: {
     const external = order.channel !== null && additional.includes(order.channel);
     const validFulfillmentId = order.id !== '.' && order.id !== '..' && !/[/\\]/.test(order.id);
     const canWriteOrder = shop.operations.includes('orders.write') && validFulfillmentId;
-    const checkPacking = isOnPremInstallation() && canWriteOrder && shop.operations.includes('orders.read') &&
-      !external && order.id === query.id && order.channel === 'web' && order.status === 'new';
-    const [shipment, packingDeadline] = await Promise.all([
+    const matchingWebOrder = !external && validFulfillmentId && order.id === query.id && order.channel === 'web';
+    const checkPacking = isOnPremInstallation() && matchingWebOrder && canWriteOrder &&
+      shop.operations.includes('orders.read') && order.status === 'new';
+    const checkManualPayment = hasManualCheckout(tenant) && matchingWebOrder && shop.operations.includes('orders.read');
+    const [shipment, packing, manualPayment] = await Promise.all([
       order.channel === 'web' && order.shipping?.method === 'carrier' && order.shipping.provider === 'cdek'
         ? readShipment(tenant, order.id, token).catch(() => null) : null,
-      checkPacking ? readPackingDeadline(tenant, order.id, token).catch(() => null) : null,
+      checkPacking ? readPackingEligibility(tenant, order.id, token).catch(() => null) : null,
+      checkManualPayment ? readOrderManualPayment(tenant, order.id, token).catch(() => null) : null,
     ]);
     return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {}, shipment,
-      canWriteOrder, packingDeadline };
+      canWriteOrder, packing, manualPayment };
   }
 
   const result = await loadOrder().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><nav>{back()}</nav><p role="alert">{result.error}</p></main>;
-  const { shop, order, additional, external, names, shipment, canWriteOrder, packingDeadline } = result;
+  const { shop, order, additional, external, names, shipment, canWriteOrder, packing, manualPayment } = result;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
   const money = new Intl.NumberFormat('ru-RU', currency
     ? { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }
@@ -134,6 +142,8 @@ export default async function OrderPage({ params, searchParams }: {
     : pickupPoint ? 'Доставка в пункт выдачи' : shipping?.method && shippingMethods[shipping.method];
   const address = courier ? null : typeof shipping?.address === 'string' ? shipping.address : shipping?.address?.display;
   const next = external ? null : nextFulfillment(order.status, order.channel);
+  const canPackReserved = packing && (packing.expiresAt === null ? manualPayment?.payment.status === 'confirmed' :
+    Date.parse(packing.expiresAt) > Date.now());
   const syncLink = order.channel && marketplaceChannels.includes(order.channel) &&
     validSyncId('order_id', order.id) && syncDetailOperations.every(operation => shop.operations.includes(operation))
     ? `${shopHref(tenant)}?${new URLSearchParams({ ...shopPageFilters(query), channel: orderReadFilter(query.channel, additional) ?? '!', order_id: order.id,
@@ -164,10 +174,18 @@ export default async function OrderPage({ params, searchParams }: {
         <input type="hidden" name="order" value={order.id} />
         <input type="hidden" name="status" value={next} />
       </ActionForm>}
-      {packingDeadline && Date.parse(packingDeadline) > Date.now() && <ReservedPackingForm
-        key={JSON.stringify([tenant, order.id, packingDeadline])}
-        action={changeShop.bind(null, tenant, 'fulfillment')} orderId={order.id} expiresAt={packingDeadline} />}
+      {canPackReserved && <ReservedPackingForm
+        key={JSON.stringify([tenant, order.id, packing.expiresAt])}
+        action={changeShop.bind(null, tenant, 'fulfillment')} orderId={order.id} expiresAt={packing.expiresAt} />}
     </section>
+    {manualPayment && <ManualPaymentSummary payment={manualPayment.payment}>
+      {manualPayment.canConfirm && isOrderOwner(shop) && <ManualPaymentConfirmation
+        key={JSON.stringify([tenant, order.id, manualPayment.payment.reservation_state, manualPayment.payment.reserve_until])}
+        amount={formatManualPaymentAmount(manualPayment.payment)}
+        expiresAt={manualPayment.payment.reservation_state === 'active' ? manualPayment.payment.reserve_until : null}
+        action={confirmOrderManualPayment.bind(null, tenant, order.id, manualPayment.payment.amount, manualPayment.payment.currency,
+          crypto.randomUUID())} />}
+    </ManualPaymentSummary>}
     <section>
       <h2 id="order-items">Состав заказа</h2>
       {items.length === 0 ? <p>Позиции заказа отсутствуют.</p> : <>

@@ -76,16 +76,17 @@ export function failure(error: unknown) {
   return (error instanceof CoreError && messages[error.status]) || 'Сервис временно недоступен.';
 }
 
-type CoreOptions = { method?: string; body?: object; token?: string; timeout?: number };
+type CoreOptions = { method?: string; body?: object; token?: string; timeout?: number; idempotencyKey?: string };
 
 async function fetchCore(
   path: string,
-  { method = 'GET', body, token, timeout = 10000 }: CoreOptions = {},
+  { method = 'GET', body, token, timeout = 10000, idempotencyKey }: CoreOptions = {},
 ): Promise<Response> {
   const base = process.env.CORE_BASE_URL;
   if (!base) throw new CoreError(503);
   const headers = new Headers({ Accept: 'application/json', 'Accept-Language': 'ru' });
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey);
   const multipart = body instanceof FormData;
   if (body && !multipart) headers.set('Content-Type', 'application/json');
   return fetch(`${base.replace(/\/$/, '')}${path}`, {

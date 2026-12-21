@@ -16,6 +16,9 @@ import { readSellerOnboardingLegal, readSellerRestriction, sellerLegalPolicy } f
 import { canIssueSellerMcp } from '../../seller-onboarding-legal-data';
 import { SellerServiceRights } from '../../seller-service-rights';
 import { checkoutProviderStatuses } from '../../integrations/checkout-providers';
+import { saveManualPaymentSettings } from '../../manual-payment-actions';
+import { hasManualCheckout, readManualPaymentSettings } from '../../manual-payment-server';
+import { ManualPaymentSettingsForm } from '../../manual-payment-settings-form';
 import { nextSetupStep, requestedSetupStep, shopFacts } from '../../shop-workspace-data';
 import { ShopOverview, ShopSetup } from '../../shop-workspace';
 import { ShopFragment } from '../../shop-fragment';
@@ -99,8 +102,12 @@ export default async function ShopPage({ params, searchParams }: {
       return result?.data ? { data: result.data.filter(order => canReadOrderSource(order.channel, additional)) } : result;
     }
     const productList = read<Product[]>('catalog.read', `/catalog?${catalogPage}`);
+    const manualSettings = hasManualCheckout(tenant) && shop.role === 'owner' && allowed('sale.manage')
+      ? readManualPaymentSettings(tenant, token).then(settings => ({ settings, error: false }), (error: unknown) => ({
+        settings: undefined, error: !(error instanceof CoreError && [401, 403, 404].includes(error.status)),
+      })) : undefined;
     const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names, legal, restriction,
-      catalogProbe, webOrderProbe, appearanceProbe, providers] = await Promise.all([
+      catalogProbe, webOrderProbe, appearanceProbe, providers, manualPayment] = await Promise.all([
       productList,
       read<CatalogCategory[]>('catalog.read', '/catalog/categories'),
       readOrders(),
@@ -117,10 +124,11 @@ export default async function ShopPage({ params, searchParams }: {
       channel === null ? undefined : read<Order[]>('orders.read', '/orders?limit=1&offset=0&channel=web'),
       read<unknown>('appearance.read', '/appearance'),
       read<unknown>('integrations.manage', '/checkout-providers'),
+      manualSettings,
     ]);
     const providerStatus = checkoutProviderStatuses(providers?.data);
     return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-      additional, channel, orderPage, names, restriction, hasLegalReceipt: legal?.receipt?.tenant_id === tenant,
+      additional, channel, orderPage, names, restriction, manualPayment, hasLegalReceipt: legal?.receipt?.tenant_id === tenant,
       facts: shopFacts({ catalog: catalogProbe?.data, webOrder: webOrderProbe?.data, sale: sale?.data,
         appearance: appearanceProbe?.data, domains: domains?.data, payment: providerStatus.yookassa, carrier: providerStatus.cdek }) };
   }
@@ -128,7 +136,7 @@ export default async function ShopPage({ params, searchParams }: {
   const result = await loadShop().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
   const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-    additional, channel, orderPage, names, restriction, hasLegalReceipt, facts } = result;
+    additional, channel, orderPage, names, restriction, hasLegalReceipt, facts, manualPayment } = result;
   const shopFilters = { ...baseFilters, channel: channel ?? '!' };
   const settings = sale?.data?.settings;
   const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
@@ -137,6 +145,8 @@ export default async function ShopPage({ params, searchParams }: {
   const selectedSetupStep = owner ? requestedSetupStep(query.step) : undefined;
   const setupStep = selectedSetupStep ?? nextSetupStep(facts, onPrem);
   const workspace = { href, owner, onPrem, facts, operations: shop.operations };
+  const manualSettings = manualPayment?.settings;
+  const showManualSettings = Boolean(manualSettings || manualPayment?.error);
   const initialScreen = syncSearchRequested ? 'marketplace-imports' : filtered || offset(query.catalog) > 0 ? 'catalog' :
     query.channel !== undefined || offset(query.orders) > 0 ? 'orders' : selectedSetupStep ? 'first-steps' : undefined;
 
@@ -194,7 +204,7 @@ export default async function ShopPage({ params, searchParams }: {
           {(allowed(integrationOperation) || allowed('appearance.read')) &&
             <Link href={href + '/integrations?center=1'} prefetch={false}>Центр расширений</Link>}
           {sale && <a href="#sale">Доставка и условия продажи</a>}
-          {allowed('integrations.manage') && <a href="#payment-settings">Платёжное подключение</a>}
+          {(showManualSettings || allowed('integrations.manage')) && <a href="#payment-settings">Платёжное подключение</a>}
           {sync && <a href="#marketplace-imports">Синхронизации</a>}
           {canReadPaymentDiscrepancies && <Link href={href + '/payment-discrepancies'}
             aria-label="Журнал расхождений платежей и возвратов" prefetch={false}>Расхождения платежей</Link>}
@@ -208,7 +218,8 @@ export default async function ShopPage({ params, searchParams }: {
       <div className="shop-content">
       {selectedSetupStep && <p className="shop-setup-return"><a href="#first-steps">Вернуться к шагу мастера</a></p>}
       <div className="shop-default"><ShopOverview {...workspace} /></div>
-      {owner && <div className="shop-area"><ShopSetup {...workspace} step={setupStep} /></div>}
+      {owner && <div className="shop-area"><ShopSetup {...workspace} step={setupStep}
+        manualPaymentMethods={manualSettings} manualPaymentSettingsError={manualPayment?.error} /></div>}
       {legalMode === 'required' && <div className="shop-area"><SellerServiceRights restriction={restriction}
         exportHref={orders && allowed('data.export') ? '#orders' : undefined} /></div>}
       <div className="shop-area"><SellerAgentPanel tenant={tenant} manageRetries={canManageSyncRetries(shop)} orderNames={names}
@@ -399,13 +410,21 @@ export default async function ShopPage({ params, searchParams }: {
         <p>Проверку владения и привязку домена выполняет оператор.</p>
       </section>}
 
-      {allowed('integrations.manage') && <section className="shop-area" id="payment-settings">
+      {(showManualSettings || allowed('integrations.manage')) && <section className="shop-area" id="payment-settings">
         <h2>Платёжное подключение</h2>
-        <ActionForm action={changeShop.bind(null, tenant, 'psp')} submit="Проверить подключение">
+        {showManualSettings && <section id="manual-payment-settings" aria-labelledby="manual-payment-settings-title">
+          <h3 id="manual-payment-settings-title">Способы оплаты и срок резерва</h3>
+          {manualSettings ? <>
+            <p>Резерв отсчитывается от создания заказа. Сохраняемые условия применяются к новым заказам.</p>
+            <ManualPaymentSettingsForm key={tenant} initial={manualSettings}
+              save={saveManualPaymentSettings.bind(null, tenant, manualSettings.version)} />
+          </> : <p role="alert">Не удалось загрузить настройки оплаты. Обновите страницу для повторной проверки.</p>}
+        </section>}
+        {allowed('integrations.manage') && <ActionForm action={changeShop.bind(null, tenant, 'psp')} submit="Проверить подключение">
           <label>Настройка <select name="profile" defaultValue="configured-test">
             <option value="configured-test">Тестовый профиль магазина</option>
           </select></label>
-        </ActionForm>
+        </ActionForm>}
       </section>}
 
       {hosting && <div className="shop-area"><HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'}

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { manualPaymentLabels, type ManualPaymentMethods } from './manual-payment-data';
 import { setupSteps, nextSetupStep, type SetupStep, type ShopFacts, type ShopSignal } from './shop-workspace-data';
 
 type Props = { href: string; onPrem: boolean; owner: boolean; facts: ShopFacts; operations: string[] };
@@ -56,7 +57,9 @@ export function ShopOverview({ href, onPrem, owner, facts, operations }: Props) 
   </section>;
 }
 
-export function ShopSetup({ href, onPrem, facts, operations, step }: Props & { step: SetupStep }) {
+export function ShopSetup({ href, onPrem, facts, operations, step, manualPaymentMethods, manualPaymentSettingsError }: Props & {
+  step: SetupStep; manualPaymentMethods?: ManualPaymentMethods; manualPaymentSettingsError?: boolean;
+}) {
   const has = (permission: string) => operations.includes(permission);
   const target = (to: SetupStep) => `${href}?step=${to}#first-steps`;
   const action = (anchor: string) => `${href}?step=${step}#${anchor}`;
@@ -65,7 +68,9 @@ export function ShopSetup({ href, onPrem, facts, operations, step }: Props & { s
     sale: onPrem ? 'Настраивается при установке' : signal(facts.saleState, 'Опубликованы', 'Ожидают публикации'),
     catalog: signal(facts.products, 'Товары добавлены', 'Каталог пуст'),
     appearance: appearances[facts.appearance],
-    checkout: onPrem ? 'Проверить при необходимости' : facts.localShipping ? 'Указан способ получения' : 'Проверить способы получения',
+    checkout: manualPaymentMethods ? 'Способы оплаты получены из настроек магазина' :
+      manualPaymentSettingsError ? 'Настройки оплаты недоступны' : onPrem ? 'Проверить при необходимости' :
+        facts.localShipping ? 'Указан способ получения' : 'Проверить способы получения',
     trial: 'Ручная проверка',
     review: 'Ручная проверка',
   };
@@ -103,12 +108,20 @@ export function ShopSetup({ href, onPrem, facts, operations, step }: Props & { s
         {has('appearance.read') && <Link className="shop-primary" href={href + '/appearance?setup=appearance'}>Открыть редактор витрины</Link>}
       </>}
       {step === 'checkout' && <>
-        {onPrem ? <p>Для локального пробного заказа платёжный провайдер не обязателен. Проверьте доступные способы получения на своей витрине.</p> :
+        {manualPaymentMethods ? <>
+          <p>Срок резерва отсчитывается от создания заказа. Сохранённые условия применяются к новым заказам.</p>
+          <ul>{(Object.keys(manualPaymentLabels) as (keyof ManualPaymentMethods)[]).map(method => {
+            const settings = manualPaymentMethods[method];
+            return settings.enabled && <li key={method}>{manualPaymentLabels[method]} · резерв {settings.reserve_hours} ч</li>;
+          })}</ul>
+        </> : onPrem ? <p>Для локального пробного заказа платёжный провайдер не обязателен. Проверьте доступные способы получения на своей витрине.</p> :
           <p>Способы получения задаются в условиях продажи. Настроенный тестовый профиль не подтверждает доступность внешнего сервиса.</p>}
         {has('integrations.manage') && <dl className="shop-provider-summary">
           <div><dt>ЮKassa</dt><dd>{profiles[facts.payment]}</dd></div><div><dt>СДЭК</dt><dd>{profiles[facts.carrier]}</dd></div>
         </dl>}
         <div className="shop-actions">
+          {manualPaymentMethods && <a className="shop-primary" href={action('manual-payment-settings')}>Настроить оплату и резерв</a>}
+          {manualPaymentSettingsError && <a href={action('manual-payment-settings')}>Проверить состояние настроек оплаты</a>}
           {!onPrem && has('sale.manage') && <a href={action('sale')}>Открыть условия доставки</a>}
           {has('integrations.manage') && <Link href={href + '/integrations?view=connected&setup=checkout'}>Открыть настройки провайдеров</Link>}
         </div>
