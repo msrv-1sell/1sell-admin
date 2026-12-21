@@ -1,4 +1,5 @@
 import { isDraftSellerLegalVersion } from './seller-legal-config';
+import { isUtcWireDate } from './utc-wire-date';
 
 export const hostingLegalPlans = ['pro', 'enterprise'] as const;
 export type HostingLegalPlan = typeof hostingLegalPlans[number];
@@ -27,13 +28,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function wireDate(value: unknown): value is string {
-  if (typeof value !== 'string' || value.startsWith('0000') ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value)) return false;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
-}
-
 function refusalMessage(status: HostingLegalRefusal, reason: unknown) {
   if (status === 'stale' && reason === 'seller_paid_offer_changed') {
     return 'Условия предложения изменились. Оператор должен сверить действующую редакцию, сумму и период.';
@@ -56,8 +50,8 @@ function projectCheck(value: unknown): HostingLegalCheck | undefined {
   if (reason !== null || typeof version !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(version) ||
       isDraftSellerLegalVersion(version) || currency !== 'RUB' ||
       typeof amountKopecks !== 'string' || !/^[1-9][0-9]{0,18}$/.test(amountKopecks) || BigInt(amountKopecks) > maxKopecks ||
-      !wireDate(periodStart) || !wireDate(periodEnd) || Date.parse(periodEnd) <= Date.parse(periodStart) ||
-      !wireDate(validUntil) || Date.parse(validUntil) > Date.parse(periodEnd)) {
+      !isUtcWireDate(periodStart) || !isUtcWireDate(periodEnd) || Date.parse(periodEnd) <= Date.parse(periodStart) ||
+      !isUtcWireDate(validUntil) || Date.parse(validUntil) > Date.parse(periodEnd)) {
     return { status: 'not_available', message: refusals.not_available };
   }
   return { status, version, amountKopecks, periodStart, periodEnd, validUntil };

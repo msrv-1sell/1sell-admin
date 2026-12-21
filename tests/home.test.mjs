@@ -29,6 +29,7 @@ const orderChannels = await load('../src/app/order-channels.ts', {});
 const orderStatus = await load('../src/app/order-status.ts', {});
 const syncDetailData = await load('../src/app/sync-detail-data.ts', { './order-channels': orderChannels });
 const agentPanelData = await load('../src/app/agent-panel-data.ts', {});
+const utcWireDate = await load('../src/app/utc-wire-date.ts', {});
 
 test('seller BFF enforces the shop boundary and minimizes PSP and export requests', async t => {
   const calls = [];
@@ -677,7 +678,9 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     }));
     process.env.INTEGRATION_ACCESS_MODE = 'saas';
     process.env.SAAS_LEGAL_MODE = 'required';
-    const hostingLegal = await load('../src/app/hosting-legal-data.ts', { './seller-legal-config': legalConfig });
+    const hostingLegal = await load('../src/app/hosting-legal-data.ts', {
+      './seller-legal-config': legalConfig, './utc-wire-date': utcWireDate,
+    });
     const route = await load('../src/app/shops/[tenant]/hosting/legal/route.ts', {
       '../../../../core': core, '../../../../hosting-legal-data': hostingLegal,
       '../../../../installation-mode': installationMode, '../../../../seller-onboarding-legal': legal,
@@ -742,7 +745,9 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
 
 test('paid status gives only verified terms before the applicable deadline', async () => {
   const config = await load('../src/app/seller-legal-config.ts', {});
-  const { projectHostingLegal } = await load('../src/app/hosting-legal-data.ts', { './seller-legal-config': config });
+  const { projectHostingLegal } = await load('../src/app/hosting-legal-data.ts', {
+    './seller-legal-config': config, './utc-wire-date': utcWireDate,
+  });
   const pro = {
     status: 'verified', reason: null, version: 'OFFER-TEST-B', amount_kopecks: '269000', currency: 'RUB',
     period_start: '2027-01-01T00:00:00Z', period_end: '2027-02-01T00:00:00Z', valid_until: '2027-01-02T00:00:00Z',
@@ -1083,7 +1088,10 @@ test('seller order detail renders refunds from each authorized Core response', a
     '../../../sync-detail-data': syncDetailData,
     '../../../actions': { changeShop() {} },
     '../../../action-form': { ActionForm: ({ submit }) => createElement('button', null, submit) },
+    '../../../installation-mode': { isOnPremInstallation: () => false },
+    '../../../utc-wire-date': utcWireDate,
     './shipment-panel': { ShipmentPanel: () => null },
+    './reserved-packing-form': { ReservedPackingForm: () => assert.fail('Unexpected reservation form') },
   });
   const render = async (tenant = 'a', id = 'a-order') => renderToStaticMarkup(await OrderPage({
     params: Promise.resolve({ tenant }), searchParams: Promise.resolve({ id }),
