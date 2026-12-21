@@ -11,7 +11,7 @@ const webp = 'UklGRjADAABXRUJQVlA4ICQDAABQIACdASpAAbQAPrFYqU6nJSQiIpQ5COAWCWdu4X
 const externalId = 'FI/X 100';
 const originalDescription = 'Горшок для рассады, 2 л';
 const actions = ['content', 'analyze', 'generate', 'edit'];
-const reservations = { content: '3000', analyze: '7000', generate: '11000', edit: '9000' };
+const reservations = { content: '3000', analyze: '5000', generate: '11000', edit: '5000' };
 const writes = [];
 const calls = [];
 const attempts = new Map();
@@ -23,6 +23,7 @@ let accessMode = 'ready';
 let plan = 'pro';
 let selfHosted = false;
 let generationOnly = false;
+let editAvailable = true;
 let lostDraft = false;
 let pendingDraft = false;
 let lostApply = false;
@@ -34,7 +35,8 @@ let specifications = { 'Объём': '2 л', 'Цвет': 'Песочный' };
 let photos = [{ id: first, kind: 'image', alt: 'Горшок на светлом фоне' }, { id: second, kind: 'image' }, { id: video, kind: 'video' }];
 const version = () => sequence.toString(16).padStart(64, '0');
 const availableActions = () => (generationOnly ? ['generate'] : actions)
-  .filter(action => action !== 'generate' || selfHosted || plan !== 'free');
+  .filter(action => action !== 'generate' || selfHosted || plan !== 'free')
+  .filter(action => action !== 'edit' || editAvailable);
 
 const stub = createServer(async (req, res) => {
   const uri = new URL(req.url, 'http://127.0.0.1');
@@ -387,15 +389,56 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await open(path);
   await start();
   assert.deepEqual(await actionValues(), ['content', 'analyze', 'edit']);
-  await choose('edit');
-  await panel.getByRole('radio', { name: 'Фото 1', exact: true }).check();
-  await panel.getByLabel('Инструкция', { exact: true }).fill('Осветлите копию фото');
+  const prepareEdit = async () => {
+    await choose('edit');
+    await panel.getByRole('radio', { name: 'Фото 1', exact: true }).check();
+    await panel.getByLabel('Инструкция', { exact: true }).fill('Осветлите копию фото');
+    await displayed(/Перед вызовом резервируется 5\s000 токенов/);
+  };
+  await prepareEdit();
   await create();
   await review.getByRole('img', { name: 'Обработанная копия фото' }).waitFor();
+  assert.equal(writes.at(-1).body.action, 'edit');
+  assert.equal(writes.at(-1).body.photo_id, first);
   await button('Отменить черновик').click();
   assert.doesNotMatch(await panel.innerText(), /Общий остаток магазина/);
   assert.equal(calls.filter(call => call.route === '/hosting' && call.token === 'Bearer editor-a').length, 0);
   assert.doesNotMatch(await page.content(), /private-model-secret|private-provider-draft/);
+
+  await prepareEdit();
+  editAvailable = false;
+  const beforeEditDenial = providerCalls;
+  const editRejected = page.waitForResponse(response => response.status() === 403 &&
+    new URL(response.url()).pathname === '/shops/a/product/assistant');
+  await create();
+  assert.deepEqual(await (await editRejected).json(), { error: 403, reason: 'action_disabled' });
+  await displayed('Обработка копии фото сейчас недоступна для этого магазина.');
+  await actionPicker.locator('option[value="edit"]').waitFor({ state: 'detached' });
+  assert.deepEqual(await actionValues(), ['', 'content', 'analyze']);
+  assert.equal(providerCalls, beforeEditDenial);
+  await choose('content');
+  await create();
+  await review.waitFor();
+  await button('Отменить черновик').click();
+  editAvailable = true;
+
+  budget = 2999;
+  await open(path + '&lang=en');
+  await start();
+  assert.deepEqual(await actionValues(), actions.filter(action => action !== 'generate'));
+  const beforeThreshold = providerCalls;
+  await create();
+  await displayed(/Лимит ИИ исчерпан/);
+  assert.equal(providerCalls, beforeThreshold);
+  const requestIdAtThreshold = writes.at(-1).body.request_id;
+  budget = 3000;
+  await create();
+  await review.waitFor();
+  assert.equal(writes.at(-1).body.request_id, requestIdAtThreshold);
+  assert.equal(providerCalls, beforeThreshold + 1);
+  assert.equal(budget, 2877);
+  assert.ok(await manual.getByRole('button', { name: 'Добавить характеристику' }).isEnabled());
+
   selfHosted = true;
   await open(path);
   await start();
@@ -420,5 +463,5 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(await panel.count(), 0);
   assert.equal(await manual.getByRole('button', { name: 'Добавить характеристику' }).count(), 1);
   assert.deepEqual(errors, []);
-  console.log('Chromium: Free, Pro, Enterprise, self-hosted, downgraded selection and 403, paid draft apply, all four catalog actions, permissions, manual edits and legacy Core passed');
+  console.log('Chromium: Free, Pro, Enterprise, self-hosted, stale actions and 403, paid draft apply, all four catalog actions, reserve thresholds, retries, permissions, manual edits and legacy Core passed');
 });

@@ -15,6 +15,12 @@ const actionLabels: Record<CatalogAssistantAction, string> = {
   content: 'Описание и характеристики', analyze: 'Анализ фото',
   generate: 'Создать иллюстрацию', edit: 'Обработать копию фото',
 };
+const actionUnavailable: Record<CatalogAssistantAction, string> = {
+  content: 'Подготовка описания и характеристик сейчас недоступна для этого магазина.',
+  analyze: 'Анализ фото сейчас недоступен для этого магазина.',
+  edit: 'Обработка копии фото сейчас недоступна для этого магазина.',
+  generate: 'Создание иллюстраций по тексту сейчас недоступно для этого магазина.',
+};
 const fieldLabels: Record<CatalogAssistantField, string> = {
   description: 'Описание', specifications: 'Характеристики', alt: 'Подпись к фото',
 };
@@ -59,14 +65,14 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
   const [pending, setPending] = useState<'create' | 'apply' | null>(null);
   const [notice, setNotice] = useState<{ message: string; error: boolean }>();
   const [blocked, setBlocked] = useState(false);
-  const [generationDenied, setGenerationDenied] = useState(false);
+  const [deniedActions, setDeniedActions] = useState<CatalogAssistantAction[]>([]);
   const [conflict, setConflict] = useState(false);
   const inFlight = useRef(false);
   const attempts = useRef(new Map<string, string>());
-  // Keep the refusal in force until the catalog assistant state acknowledges it.
-  if (generationDenied && !state.actions.includes('generate')) setGenerationDenied(false);
-  const availableActions = !state.enabled ? [] : generationDenied
-    ? state.actions.filter(action => action !== 'generate') : state.actions;
+  // Keep each refusal in force until the catalog assistant state acknowledges it.
+  const stillDenied = deniedActions.filter(action => state.actions.includes(action));
+  if (stillDenied.length !== deniedActions.length) setDeniedActions(stillDenied);
+  const availableActions = state.enabled ? state.actions.filter(action => !stillDenied.includes(action)) : [];
   const kind = selection && availableActions.includes(selection) ? selection : null;
   if (selection !== kind) setSelection(kind);
   const photos = gallery.items.filter(item => item.kind === 'image' && state.photo_ids.includes(item.id));
@@ -88,9 +94,9 @@ export function CatalogAssistantPanel({ state, remaining: initialRemaining, endp
   }
 
   function failure(status: number, applying: boolean, reason?: unknown) {
-    if (status === 403 && !applying && kind === 'generate' && reason === 'action_disabled') {
-      setGenerationDenied(true);
-      setNotice({ message: 'Создание иллюстраций по тексту сейчас недоступно для этого магазина.', error: true });
+    if (status === 403 && !applying && kind && reason === 'action_disabled') {
+      setDeniedActions(actions => [...actions, kind]);
+      setNotice({ message: actionUnavailable[kind], error: true });
       refresh(() => router.refresh());
       return;
     }
