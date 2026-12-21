@@ -1,6 +1,6 @@
 'use server';
 
-import { sellerLanguage, sellerText, type SellerLanguage } from './seller-language';
+import { sellerLanguage, sellerLanguagePath, sellerText, type SellerLanguage } from './seller-language';
 
 import { additionalOrderReadChannels, canReadOrderSource } from './order-channels';
 
@@ -193,37 +193,46 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
   }
 }
 
-const sellerEnrollmentUnavailable = 'Регистрация по коду недоступна до настройки документов сервиса.';
+const sellerEnrollmentUnavailable = ['Регистрация по коду недоступна до настройки документов сервиса.',
+  'Code-based registration is unavailable until the service documents are configured.'] as const;
 
 export async function emailCode(action: 'send' | 'enroll' | 'confirm', _: FormResult, data: FormData): Promise<FormResult> {
+  const language = sellerLanguage(data.get('display_language'));
+  const t = sellerText(language);
   const policy = sellerLegalPolicy();
-  if (action === 'enroll' && (policy.mode !== 'required' || !policy.allowed)) return { message: sellerEnrollmentUnavailable };
+  if (action === 'enroll' && (policy.mode !== 'required' || !policy.allowed)) return { message: t(...sellerEnrollmentUnavailable) };
   const existingLogin = action === 'send' && policy.mode === 'required';
-  if (!policy.allowed && !existingLogin) return { message: 'Запрос и подтверждение кода недоступны до настройки документов сервиса.' };
+  if (!policy.allowed && !existingLogin) return { message: t('Запрос и подтверждение кода недоступны до настройки документов сервиса.',
+    'Requesting and confirming a code is unavailable until the service documents are configured.') };
   try {
     const email = field(data, 'email', 254);
     if (existingLogin) {
       await requestExistingSellerLoginCode(email);
-      return { message: 'Если для этого адреса доступен вход по коду, письмо придёт на почту.' };
+      return { message: t('Если для этого адреса доступен вход по коду, письмо придёт на почту.',
+        'If sign-in by code is available for this address, you will receive an email.') };
     }
     if (action === 'send' || action === 'enroll') {
       await core('/auth/signup', { method: 'POST', body: { email } });
-      return { message: action === 'enroll' ? 'Если первый вход для этого адреса доступен, письмо с кодом придёт на почту.' :
-        'Запрос кода принят. Проверьте почту.' };
+      return { message: action === 'enroll'
+        ? t('Если первый вход для этого адреса доступен, письмо с кодом придёт на почту.',
+          'If first-time sign-in is available for this address, you will receive a code by email.')
+        : t('Запрос кода принят. Проверьте почту.', 'Code requested. Check your email.') };
     }
     const result = await core<{ status: string }>('/auth/confirm', {
       method: 'POST', body: { email, code: field(data, 'code', 4) },
     });
     if (result.status !== 'confirmed') throw new CoreError(400);
-    return { message: 'Почта подтверждена. Запросите новый код для входа.' };
+    return { message: t('Почта подтверждена. Запросите новый код для входа.', 'Email confirmed. Request a new sign-in code.') };
   } catch (error) {
-    return { message: failure(error) };
+    return { message: failure(error, language) };
   }
 }
 
 async function sellerLogin(data: FormData, enrollment: boolean): Promise<FormResult> {
+  const language = sellerLanguage(data.get('display_language'));
+  const t = sellerText(language);
   const policy = sellerLegalPolicy();
-  if (enrollment && (policy.mode !== 'required' || !policy.allowed)) return { message: sellerEnrollmentUnavailable };
+  if (enrollment && (policy.mode !== 'required' || !policy.allowed)) return { message: t(...sellerEnrollmentUnavailable) };
   let destination = '/';
   try {
     const email = field(data, 'email', 254);
@@ -244,9 +253,9 @@ async function sellerLogin(data: FormData, enrollment: boolean): Promise<FormRes
     }
     (await cookies()).set(accessCookie, token, { ...cookieOptions, maxAge: ttl });
   } catch (error) {
-    return { message: failure(error) };
+    return { message: failure(error, language) };
   }
-  redirect(destination);
+  redirect(sellerLanguagePath(destination, language));
 }
 
 export async function login(_: FormResult, data: FormData): Promise<FormResult> {
@@ -257,14 +266,17 @@ export async function loginForEnrollment(_: FormResult, data: FormData): Promise
   return sellerLogin(data, true);
 }
 
-export async function logout() {
+export async function logout(data?: FormData) {
+  const language = sellerLanguage(data?.get('display_language'));
   (await cookies()).set(accessCookie, '', { ...cookieOptions, maxAge: 0 });
-  redirect('/');
+  redirect(sellerLanguagePath('/', language));
 }
 
 export async function registerSeller(_: FormResult, data: FormData): Promise<FormResult> {
-  if (isOnPremInstallation()) return { message: failure(new CoreError(403)) };
-  if (!sellerLegalPolicy().allowed) return { message: 'Регистрация недоступна до настройки документов сервиса.' };
+  const language = sellerLanguage(data.get('display_language'));
+  const t = sellerText(language);
+  if (isOnPremInstallation()) return { message: failure(new CoreError(403), language) };
+  if (!sellerLegalPolicy().allowed) return { message: t('Регистрация недоступна до настройки документов сервиса.', 'Registration is unavailable until the service documents are configured.') };
   try {
     const config = await core<{ domain: string | null }>(sellerOnboarding);
     if (!config.domain) throw new CoreError(404);
@@ -275,56 +287,62 @@ export async function registerSeller(_: FormResult, data: FormData): Promise<For
     (await cookies()).set(accessCookie, token, { ...cookieOptions, maxAge: ttl });
   } catch (error) {
     if (error instanceof CoreError && error.status === 409) {
-      return { message: 'На эту почту уже зарегистрирована учётная запись. Войдите в неё.' };
+      return { message: t('На эту почту уже зарегистрирована учётная запись. Войдите в неё.', 'An account already uses this email address. Sign in to that account.') };
     }
-    return { message: failure(error) };
+    return { message: failure(error, language) };
   }
-  redirect('/');
+  redirect(sellerLanguagePath('/', language));
 }
 
-function rejectedLegal(reason: 'changed' | 'unavailable'): FormResult {
-  return { message: reason === 'changed' ? legalChanged : legalUnavailable, legalReload: true };
+function rejectedLegal(reason: 'changed' | 'unavailable', language: SellerLanguage): FormResult {
+  const t = sellerText(language);
+  return { message: reason === 'changed' ? t(legalChanged, 'The onboarding terms have changed. Reload the current terms to continue.')
+    : t(legalUnavailable, 'Shop onboarding is currently unavailable. Contact the operator.'), legalReload: true };
 }
 
 const missingLegalConfirmations = 'Прочитайте документы и поставьте обе отдельные отметки.';
 
-async function onboardingError(response: Response) {
+async function onboardingError(response: Response, language: SellerLanguage) {
   if (response.status === 403 || response.status === 409) {
     const body: unknown = await response.json().catch(() => undefined);
     const reason = sellerLegalError(response.status, body);
-    if (reason) return rejectedLegal(reason);
+    if (reason) return rejectedLegal(reason, language);
   }
 }
 
 export async function requestShopCode(_: FormResult, data: FormData): Promise<FormResult> {
-  if (isOnPremInstallation()) return { message: failure(new CoreError(403)) };
+  const language = sellerLanguage(data.get('display_language'));
+  const t = sellerText(language);
+  if (isOnPremInstallation()) return { message: failure(new CoreError(403), language) };
   const policy = sellerLegalPolicy();
-  if (!policy.allowed) return rejectedLegal('unavailable');
-  if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed');
+  if (!policy.allowed) return rejectedLegal('unavailable', language);
+  if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed', language);
   try {
     const token = await sellerToken();
     const snapshot = policy.mode === 'required' ? readLegalSnapshot(data) : undefined;
     if (policy.mode === 'required') {
-      if (!snapshot) return rejectedLegal('changed');
-      if (!hasSellerLegalConfirmations(data)) return { message: missingLegalConfirmations };
+      if (!snapshot) return rejectedLegal('changed', language);
+      if (!hasSellerLegalConfirmations(data)) return { message: t(missingLegalConfirmations, 'Read the documents and check both confirmation boxes.') };
       const decision = await checkLegalOnboarding(token, snapshot, false);
-      if (decision !== 'allowed') return rejectedLegal(decision);
+      if (decision !== 'allowed') return rejectedLegal(decision, language);
     }
     const response = await coreResponse(`${sellerOnboarding}/code`, {
       method: 'POST', token, body: snapshot ? { legal: sellerLegalAcceptance(snapshot) } : undefined,
     });
-    if (!response.ok) return await onboardingError(response) ?? { message: failure(new CoreError(response.status)) };
-    return { message: 'Запрос принят. Проверьте почту учётной записи.' };
+    if (!response.ok) return await onboardingError(response, language) ?? { message: failure(new CoreError(response.status), language) };
+    return { message: t('Запрос принят. Проверьте почту учётной записи.', 'Request accepted. Check your account email.') };
   } catch (error) {
-    return { message: failure(error) };
+    return { message: failure(error, language) };
   }
 }
 
 export async function createShop(_: FormResult, data: FormData): Promise<FormResult> {
-  if (isOnPremInstallation()) return { message: failure(new CoreError(403)) };
+  const language = sellerLanguage(data.get('display_language'));
+  const t = sellerText(language);
+  if (isOnPremInstallation()) return { message: failure(new CoreError(403), language) };
   const policy = sellerLegalPolicy();
-  if (!policy.allowed) return rejectedLegal('unavailable');
-  if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed');
+  if (!policy.allowed) return rejectedLegal('unavailable', language);
+  if (policy.mode === 'pilot' && data.has('legal_version')) return rejectedLegal('changed', language);
   let destination: string;
   try {
     const token = await sellerToken();
@@ -332,18 +350,18 @@ export async function createShop(_: FormResult, data: FormData): Promise<FormRes
     const code = policy.mode === 'required' ? field(data, 'code', 6, false) : field(data, 'code', 4);
     const snapshot = policy.mode === 'required' ? readLegalSnapshot(data) : undefined;
     if (policy.mode === 'required') {
-      if (!snapshot) return rejectedLegal('changed');
-      if (!hasSellerLegalConfirmations(data)) return { message: missingLegalConfirmations };
-      if (!/^[0-9]{6}$/.test(code)) return { message: 'Введите шестизначный код для текущей редакции документов.' };
+      if (!snapshot) return rejectedLegal('changed', language);
+      if (!hasSellerLegalConfirmations(data)) return { message: t(missingLegalConfirmations, 'Read the documents and check both confirmation boxes.') };
+      if (!/^[0-9]{6}$/.test(code)) return { message: t('Введите шестизначный код для текущей редакции документов.', 'Enter the six-digit code for the current document revision.') };
       const decision = await checkLegalOnboarding(token, snapshot, true);
-      if (decision !== 'allowed') return rejectedLegal(decision);
+      if (decision !== 'allowed') return rejectedLegal(decision, language);
     }
     const response = await coreResponse(`${sellerOnboarding}/shop`, { method: 'POST', token, body: {
       name, slug: snapshot?.slug ?? field(data, 'slug', 63), code,
       ...(snapshot && { legal: sellerLegalAcceptance(snapshot) }),
     } });
     if (!response.ok) {
-      const refusal = await onboardingError(response);
+      const refusal = await onboardingError(response, language);
       if (refusal) return refusal;
       throw new CoreError(response.status);
     }
@@ -351,16 +369,16 @@ export async function createShop(_: FormResult, data: FormData): Promise<FormRes
     destination = shopHref(created.tenant_id);
   } catch (error) {
     if (error instanceof CoreError && error.status === 409) {
-      return { message: 'Адрес занят или вы уже создали магазин самостоятельно.' };
+      return { message: t('Адрес занят или вы уже создали магазин самостоятельно.', 'The address is taken or you have already created a shop yourself.') };
     }
     if (error instanceof CoreError && error.status === 422) {
       return { message: policy.mode === 'required' ?
-        'Проверьте код из письма. Если он выдан для других условий или истёк, запросите новый для текущей редакции.' :
-        'Проверьте адрес и код из письма. Если код истёк, запросите новый.' };
+        t('Проверьте код из письма. Если он выдан для других условий или истёк, запросите новый для текущей редакции.', 'Check the code from your email. If it was issued for different terms or has expired, request a new code for the current revision.') :
+        t('Проверьте адрес и код из письма. Если код истёк, запросите новый.', 'Check the address and the code from your email. If the code has expired, request a new one.') };
     }
-    return { message: failure(error) };
+    return { message: failure(error, language) };
   }
-  redirect(destination);
+  redirect(sellerLanguagePath(destination, language));
 }
 
 async function billingOwner(tenant: string) {
@@ -424,6 +442,7 @@ export async function requestAiPackInvoice(tenant: string, offer: AiPackOffer, r
 }
 
 export async function acceptInvitation(_: FormResult, data: FormData): Promise<FormResult> {
+  const language = sellerLanguage(data.get('display_language'));
   let destination: string;
   try {
     const tenant = field(data, 'tenant', 128);
@@ -433,9 +452,9 @@ export async function acceptInvitation(_: FormResult, data: FormData): Promise<F
     });
     destination = shopHref(tenant);
   } catch (error) {
-    return { message: failure(error) };
+    return { message: failure(error, language) };
   }
-  redirect(destination);
+  redirect(sellerLanguagePath(destination, language));
 }
 
 type Change = 'invite' | 'revoke' | 'product' | 'variant' | 'variant-attributes' | 'variant-photo' | 'photo'

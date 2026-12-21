@@ -54,11 +54,11 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
   text-decoration: none; font-weight: 650; line-height: 1.35;
 }
 .shop-primary:hover { background: #173a59; }
-.shop-secondary {
+.shop-secondary, .seller-entry button {
   display: inline-block; padding: .6rem .8rem; border: 1px solid #aebfd0; border-radius: .45rem;
   color: #204e79; background: white; text-decoration: none; font-weight: 650; line-height: 1.35;
 }
-.shop-secondary:hover:not(:disabled) { background: #edf4fa; }
+.shop-secondary:hover:not(:disabled), .seller-entry button:hover:not(:disabled) { background: #edf4fa; }
 .shop-workspace :focus-visible { outline: 2px solid #205f9b; outline-offset: 3px; }
 .shop-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .65rem;
   margin: 1.25rem 0; padding: 0; list-style: none; }
@@ -124,6 +124,18 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
   .shop-metrics .shop-provider-metric { grid-column: 1 / -1; }
 }
 .seller-legal { display: grid; gap: .35rem; padding: .8rem 1rem; border: 1px solid #cbd6e3; border-radius: .5rem; }
+.seller-entry-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem 1.25rem; margin-bottom: 1.15rem; }
+.seller-entry-header h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.2rem); }
+.seller-entry-languages { gap: .35rem; }
+.seller-entry-languages a { padding: .4rem .65rem; border: 1px solid #aebfd0; color: #204e79; background: white; border-radius: .45rem; text-decoration: none; }
+.seller-entry-languages a[aria-current] { border-color: #204e79; background: #e8f1fb; font-weight: 650; }
+.seller-entry :focus-visible { outline: 2px solid #205f9b; outline-offset: 3px; }
+.seller-entry fieldset, .seller-entry label { min-width: 0; }
+.seller-entry :is(input, button) { box-sizing: border-box; }
+.seller-entry input:not([type="hidden"], [type="checkbox"]) { border: 1px solid #aebfd0; border-radius: .4rem; background: white; color: inherit; }
+.seller-entry button:disabled { opacity: .65; cursor: default; }
+.seller-entry form { margin-block: .65rem; }
+.seller-entry :is(li, label, button) { overflow-wrap: anywhere; }
 .seller-legal p { margin: 0; font-weight: 600; }
 .seller-legal-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem 1rem; }
 .seller-legal .seller-legal-version { min-width: 0; overflow-wrap: anywhere; color: #43566f; font-size: .9rem; font-weight: 400; }

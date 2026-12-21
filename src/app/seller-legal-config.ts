@@ -8,6 +8,10 @@ const documentLabels = {
 type DocumentId = keyof typeof documentLabels;
 export type SellerLegalDocuments = Record<DocumentId, string>;
 const documentIds = Object.keys(documentLabels) as DocumentId[];
+const englishDocumentLabels: Record<DocumentId, string> = {
+  privacy: 'Privacy policy', offer: 'SaaS offer', processing: 'Personal data processing', tariffs: 'Plans and pricing',
+  ai: 'AI usage rules',
+};
 
 export function sellerLegalHttpsUrl(value: unknown) {
   if (typeof value !== 'string' || /[\u0000-\u0020\u007f\\]/.test(value)) return;
@@ -42,8 +46,9 @@ export function parseSellerLegalDocuments(value: unknown): SellerLegalDocuments 
   return documents;
 }
 
-export function sellerLegalDocumentLinks(documents: SellerLegalDocuments) {
-  return documentIds.map(id => ({ id, label: documentLabels[id], href: documents[id] }));
+export function sellerLegalDocumentLinks(documents: SellerLegalDocuments, language = 'ru') {
+  const labels = language === 'en' ? englishDocumentLabels : documentLabels;
+  return documentIds.map(id => ({ id, label: labels[id], href: documents[id] }));
 }
 
 export function sameSellerLegalDocuments(first: SellerLegalDocuments, second: SellerLegalDocuments) {

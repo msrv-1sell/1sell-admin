@@ -4,6 +4,7 @@ import { checkAccess, sellerToken, shopHref } from '../../../core';
 import { sellerLegalDocumentLinks } from '../../../seller-legal-config';
 import { readSellerOnboardingLegal } from '../../../seller-onboarding-legal';
 import { PrintReceiptButton } from './print-button';
+import { sellerLanguage, sellerLanguagePath, sellerText } from '../../../seller-language';
 
 const utcDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'medium', timeZone: 'UTC' });
 
@@ -15,13 +16,18 @@ async function loadReceipt(tenant: string) {
   if (legal?.receipt?.tenant_id === tenant) return legal.receipt;
 }
 
-export default async function LegalReceiptPage({ params }: { params: Promise<{ tenant: string }> }) {
+export default async function LegalReceiptPage({ params, searchParams }: {
+  params: Promise<{ tenant: string }>; searchParams: Promise<{ lang?: string | string[] }>;
+}) {
   const { tenant } = await params;
+  const language = sellerLanguage((await searchParams).lang);
+  const t = sellerText(language);
   const receipt = await loadReceipt(tenant).catch(() => undefined);
   if (!receipt) notFound();
 
-  return <main className="seller-legal-receipt seller-onboarding-legal">
-    <nav className="receipt-controls"><Link href={shopHref(tenant)}>К магазину</Link></nav>
+  return <main className="seller-legal-receipt seller-onboarding-legal" lang="ru">
+    <nav className="receipt-controls" lang={language}><Link href={sellerLanguagePath(shopHref(tenant), language)}>
+      {t('К магазину', 'Back to shop')}</Link></nav>
     <h1>Квитанция подключения магазина</h1>
     <dl>
       <dt>Продавец</dt><dd>{receipt.party}</dd>

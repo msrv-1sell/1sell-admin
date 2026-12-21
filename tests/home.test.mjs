@@ -31,6 +31,13 @@ const syncDetailData = await load('../src/app/sync-detail-data.ts', { './order-c
 const agentPanelData = await load('../src/app/agent-panel-data.ts', {});
 const utcWireDate = await load('../src/app/utc-wire-date.ts', {});
 const language = await load('../src/app/seller-language.ts', {});
+
+test('seller language links preserve destination parameters and fragments', () => {
+  assert.equal(language.sellerLanguagePath('/shops/a?catalog=50#catalog', 'en'), '/shops/a?catalog=50&lang=en#catalog');
+  assert.equal(language.sellerLanguagePath('/shops/a?lang=en&catalog=50#catalog', 'ru'), '/shops/a?lang=ru&catalog=50#catalog');
+  assert.equal(language.sellerLanguagePath('/shops/a?catalog=50#catalog', 'ru'), '/shops/a?catalog=50#catalog');
+  assert.equal(language.sellerLanguage(['en', 'ru']), 'ru');
+});
 const manualPaymentData = await load('../src/app/manual-payment-data.ts', { './utc-wire-date': utcWireDate });
 const enrollment = await load('../src/app/integrations/extension-enrollment.ts', { '../utc-wire-date': utcWireDate });
 
@@ -432,6 +439,11 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     transfer.set('code', '012345');
     await assert.rejects(actions.createShop({}, transfer), /redirect \/shops\/a/);
     assert.deepEqual(JSON.parse(calls.at(-1)[2]), { name: 'test', slug: manifest.slug, code: '012345', legal: acceptance });
+    transfer.set('display_language', 'en');
+    assert.equal((await actions.requestShopCode({}, transfer)).message, 'Request accepted. Check your account email.');
+    assert.deepEqual(JSON.parse(calls.at(-1)[2]), { legal: acceptance });
+    await assert.rejects(actions.createShop({}, transfer), /redirect \/shops\/a\?lang=en$/);
+    assert.deepEqual(JSON.parse(calls.at(-1)[2]), { name: 'test', slug: manifest.slug, code: '012345', legal: acceptance });
 
     reply = path => {
       if (path === prefix) return Response.json({ domain });
@@ -440,6 +452,8 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     };
     const newSeller = { email: 'new-seller@example.invalid', password: 'synthetic-password' };
     await assert.rejects(actions.registerSeller({}, form(newSeller)), /redirect \/$/);
+    assert.deepEqual(calls.at(-1), ['POST', '/api/v1/auth/register', JSON.stringify(newSeller), null]);
+    await assert.rejects(actions.registerSeller({}, form({ ...newSeller, display_language: 'en' })), /redirect \/\?lang=en$/);
     assert.deepEqual(calls.at(-1), ['POST', '/api/v1/auth/register', JSON.stringify(newSeller), null]);
   });
 

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ActionForm } from '../../action-form';
 import type { Hosting } from '../../hosting-data';
 import { HostingPanel } from '../../hosting-panel';
-import { sellerLanguage, type SellerLanguage } from '../../seller-language';
+import { sellerLanguage, sellerLanguagePath, sellerText, type SellerLanguage } from '../../seller-language';
 import { SellerAgentPanel } from '../../seller-agent-panel';
 import { canManageSyncRetries } from '../../agent-panel-data';
 import { integrationOperation } from '../../integrations/registry';
@@ -55,6 +55,8 @@ export default async function ShopPage({ params, searchParams }: {
   const { tenant } = await params;
   const query = await searchParams;
   const language = sellerLanguage(query.lang);
+  const t = sellerText(language);
+  const shopsHref = sellerLanguagePath('/', language);
   const baseFilters = shopPageFilters(query);
   const onPrem = isOnPremInstallation();
   const legalMode = sellerLegalPolicy().mode;
@@ -135,8 +137,9 @@ export default async function ShopPage({ params, searchParams }: {
         appearance: appearanceProbe?.data, domains: domains?.data, payment: providerStatus.yookassa, carrier: providerStatus.cdek }) };
   }
 
-  const result = await loadShop().catch((error: unknown) => ({ error: failure(error) }));
-  if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
+  const result = await loadShop().catch((error: unknown) => ({ error: failure(error, language) }));
+  if ('error' in result) return <main lang={language}><Link href={shopsHref}>{t('Магазины и вход', 'Shops and sign-in')}</Link>
+    <p role="alert">{result.error}</p></main>;
   const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
     additional, channel, orderPage, names, restriction, hasLegalReceipt, facts, manualPayment } = result;
   const shopFilters = { ...baseFilters, channel: channel ?? '!', ...(language === 'en' ? { lang: language } : {}) };
@@ -171,10 +174,14 @@ export default async function ShopPage({ params, searchParams }: {
   return (
     <main id="shop-workspace" className="shop-workspace" data-initial-screen={initialScreen}>
       <ShopFragment key={tenant + ':' + (selectedSetupStep ?? '')} />
-      <nav className="shop-topbar" aria-label="Учётная запись">
-        <Link href="/">Мои магазины</Link>
-        {hasLegalReceipt && <Link href={href + '/legal-receipt'} prefetch={false}>Квитанция подключения</Link>}
-        <form action={logout}><button>Выйти</button></form>
+      <nav className="shop-topbar" lang={language} aria-label={t('Учётная запись', 'Account')}>
+        <Link href={shopsHref}>{t('Мои магазины', 'My shops')}</Link>
+        {hasLegalReceipt && <Link href={sellerLanguagePath(href + '/legal-receipt', language)} prefetch={false}>
+          {t('Квитанция подключения', 'Onboarding receipt')}</Link>}
+        <form action={logout}>
+          <input type="hidden" name="display_language" value={language} />
+          <button type="submit">{t('Выйти', 'Sign out')}</button>
+        </form>
       </nav>
       <header className="shop-header"><h1>{shop.name}</h1>
         <p>{owner ? 'Владелец' : 'Сотрудник'} <span aria-hidden="true">·</span> {shop.tenant_id}</p></header>
