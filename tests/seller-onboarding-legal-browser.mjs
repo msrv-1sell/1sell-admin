@@ -318,12 +318,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   if (scenario !== 'operator') await open('/');
   if (scenario === 'operator') {
     page.setDefaultTimeout(45_000);
-    const visit = async path => {
-      const options = { waitUntil: 'domcontentloaded', timeout: 90_000 };
-      const response = await open(path, options);
-      // Re-read the server fixtures if the browser only changed the fragment.
-      if (!response) await page.reload(options);
-    };
+    const visit = path => open(path, { waitUntil: 'domcontentloaded', timeout: 90_000 });
     const show = async id => {
       await page.locator('.shop-menu[data-shop-ready]').waitFor();
       if (await page.locator('.shop-menu-toggle').isVisible()) await page.locator('.shop-menu-toggle').click();
