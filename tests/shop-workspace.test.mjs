@@ -53,9 +53,39 @@ test('delivery snapshot binds listings, package versions and states to the corre
   assert.ok(delivery);
   for (const card of registry.connectors) assert.ok(connectorDelivery(delivery, card), card.id);
   const ozon = registry.connectors.find(item => item.id === 'connector.ozon');
-  assert.equal(connectorDelivery(delivery, ozon).state, 'sales_closed');
-  assert.equal(connectorDelivery(delivery, ozon).package_version, '0.2.3');
+  for (const slug of ['ozon', 'wildberries', 'yandex-market']) {
+    const card = registry.connectors.find(item => item.id === `connector.${slug}`);
+    assert.deepEqual(connectorDelivery(delivery, card), { package_version: '0.2.3', state: 'paid_listing',
+      listings: { ru: `https://gitsell.ru/msrv-1sell/1sell-connector-${slug}` } });
+    for (const ru of [`https://gitsell.ru/other-publisher/1sell-connector-${slug}`,
+      'https://gitsell.ru/msrv-1sell/wrong-repository']) {
+      const substitute = { ...delivery, connectors: { ...delivery.connectors, [card.id]: {
+        ...delivery.connectors[card.id], listings: { ru },
+      } } };
+      const parsed = parseDeliverySnapshot(JSON.stringify({ schema_version: 1, ...substitute }));
+      assert.ok(parsed);
+      assert.equal(connectorDelivery(parsed, card), undefined);
+    }
+  }
   assert.equal(connectorDelivery(delivery, { ...ozon, license: { type: 'pending' } }), undefined);
+  assert.equal(connectorDelivery(delivery, { ...ozon, license: { type: 'commercial' } }), undefined);
+  const original = JSON.parse(bytes);
+  const old = structuredClone(original);
+  old.connectors[ozon.id].state = 'sales_closed';
+  assert.equal(connectorDelivery(parseDeliverySnapshot(JSON.stringify(old)), ozon).state, 'sales_closed');
+  const validListing = original.connectors[ozon.id];
+  for (const invalid of [undefined, {}, { tech: 'https://gitsell.tech/catalog/msrv-1sell/1sell-connector-ozon/' },
+    { ru: validListing.listings.ru, tech: 'https://gitsell.tech/catalog/msrv-1sell/1sell-connector-ozon/' }]) {
+    const edited = { ...original, connectors: { ...original.connectors, [ozon.id]: { ...validListing, listings: invalid } } };
+    assert.equal(parseDeliverySnapshot(JSON.stringify(edited)), undefined);
+  }
+  const thirdPartyId = 'connector.sample';
+  const thirdParty = { ...original, connectors: { ...original.connectors, [thirdPartyId]: {
+    ...validListing, listings: { ru: 'https://gitsell.ru/sample-publisher/example-extension' },
+  } } };
+  const thirdPartyDelivery = parseDeliverySnapshot(JSON.stringify(thirdParty));
+  assert.equal(connectorDelivery(thirdPartyDelivery, { ...ozon, id: thirdPartyId, publisher: 'Sample' }).state, 'paid_listing');
+  assert.equal(connectorDelivery(thirdPartyDelivery, { ...ozon, id: thirdPartyId, license: { type: 'open-source' } }), undefined);
   assert.equal(storefrontDelivery(delivery, { id: 'studio-pro', version: '1.1.0', kind: 'template', distribution: 'commercial' }), undefined);
   assert.equal(storefrontDelivery(delivery, { id: 'studio-pro', version: '1.0.0', kind: 'template', distribution: 'commercial' }).state, 'commercial_demo');
   for (const replacement of ['https://gitsell.ru.evil.invalid/org/repo', 'https://gitsell.ru/org/..',

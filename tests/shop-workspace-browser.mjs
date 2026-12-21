@@ -196,16 +196,23 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
 
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: responsive[width] });
-    await visit('/shops/a/integrations?center=1');
-    await heading('Центр расширений').waitFor();
-    await page.getByRole('article', { name: 'Студия Про', exact: true }).waitFor();
-    const ozon = page.getByRole('article', { name: 'Ozon', exact: true });
-    await ozon.getByText(/Продажи закрыты/).waitFor();
-    assert.equal(await ozon.getByRole('link', { name: 'Карточка GitSell.ru' }).getAttribute('href'),
-      'https://gitsell.ru/msrv-1sell/1sell-connector-ozon');
-    assert.equal(await ozon.getByText('0.2.3', { exact: true }).count(), 1);
-    await fits();
-    await shot('extension-center-' + width);
+    for (const [locale, title, studioName, paid, purchase] of [
+      ['ru', 'Центр расширений', 'Студия Про', 'Платный коннектор', 'Условия и покупка на GitSell.ru'],
+      ['en', 'Extension center', 'Studio Pro', 'Paid connector', 'Terms and purchase on GitSell.ru'],
+    ]) {
+      await visit('/shops/a/integrations?center=1&lang=' + locale);
+      await heading(title).waitFor();
+      await page.getByRole('article', { name: studioName, exact: true }).waitFor();
+      for (const slug of ['ozon', 'wildberries', 'yandex-market']) {
+        const card = page.locator(`article[aria-labelledby="connector.${slug}"]`);
+        await card.getByText(paid, { exact: false }).waitFor();
+        assert.equal(await card.getByRole('link', { name: purchase, exact: true }).getAttribute('href'),
+          `https://gitsell.ru/msrv-1sell/1sell-connector-${slug}`);
+        assert.equal(await card.getByText('0.2.3', { exact: true }).count(), 1);
+      }
+      await fits();
+      await shot(`extension-center-${locale}-${width}`);
+    }
   }
   await visit('/shops/a/integrations?center=1&category=storefronts&lang=en&q=Studio');
   await heading('Extension center').waitFor();
@@ -264,7 +271,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   await visit('/shops/a/integrations?center=1');
   await page.getByText('Сведения о поставке недоступны.').waitFor();
   await page.getByRole('article', { name: 'Ozon', exact: true }).waitFor();
-  assert.equal(await link('Карточка GitSell.ru').count(), 0);
+  assert.equal(await link('Условия и покупка на GitSell.ru').count(), 0);
   deliveryUnavailable = true;
   await visit('/shops/a/integrations?view=connected');
   await page.getByText('Часть сведений о настройках недоступна.').waitFor();

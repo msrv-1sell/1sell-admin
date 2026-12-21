@@ -20,11 +20,11 @@ const stub = createServer((req, res) => {
   requests.push([tenant, path, url.searchParams.get('operation'), req.method]);
   const owner = token === 'owner-' + tenant;
   const staff = token === 'staff-a' && tenant === 'a';
-  const fallback = tenant === 'a' && ['mismatched', 'unknown-operation'].includes(token);
+  const fallback = tenant === 'a' && ['mismatched', 'unknown-operation', 'appearance-only'].includes(token);
   if (!owner && !staff && !fallback) return send(403, {});
   if (path === '/access') {
     const operations = owner || token === 'mismatched' ? ['integrations.manage', 'billing.manage', 'orders.read', 'appearance.read']
-      : token === 'unknown-operation' ? ['connectors.manage'] : ['orders.read'];
+      : token === 'unknown-operation' ? ['connectors.manage'] : token === 'appearance-only' ? ['appearance.read'] : ['orders.read'];
     const operation = url.searchParams.get('operation');
     if (operation && !operations.includes(operation) && !fallback) return send(403, {});
     return send(200, {
@@ -50,6 +50,7 @@ const repositories = {
   'connector.cdek': 'https://github.com/msrv-1sell/1sell-connector-cdek',
   'connector.yookassa': 'https://github.com/msrv-1sell/1sell-connector-yookassa',
 };
+const paidSlugs = ['ozon', 'wildberries', 'yandex-market'];
 await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   const errors = [];
   const catalogRequests = [];
@@ -90,14 +91,29 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     assert.equal(await oneC.getByRole('button').count(), 0);
     assert.equal(await oneC.getByText(locale === 'ru' ? 'Версия профиля' : 'Profile version', { exact: true }).count(), 1);
   };
+  const checkPurchaseLinks = async locale => {
+    const label = locale === 'ru' ? 'Условия и покупка на GitSell.ru' : 'Terms and purchase on GitSell.ru';
+    for (const slug of paidSlugs) {
+      const card = connector(`connector.${slug}`);
+      await card.getByText(locale === 'ru' ? 'Платный коннектор' : 'Paid connector', { exact: false }).waitFor();
+      await card.getByText(locale === 'ru' ? 'Подключение доступно только для 1sell на своём сервере.' :
+        'Connectors can be set up only on self-hosted 1sell.', { exact: false }).waitFor();
+      assert.equal(await card.getByText('0.2.3', { exact: true }).count(), 1);
+      const purchase = card.getByRole('link', { name: label, exact: true });
+      assert.equal(await purchase.getAttribute('href'), `https://gitsell.ru/msrv-1sell/1sell-connector-${slug}`);
+      assert.equal(await purchase.getAttribute('rel'), 'noreferrer');
+      assert.equal(await card.locator('form, button').count(), 0);
+    }
+    assert.equal(await cards.getByRole('link', { name: label, exact: true }).count(), 3);
+  };
 
-  for (const [width, height, screenshot] of [[1200, 900, process.argv[2]], [390, 844, process.argv[3]]]) {
+  for (const [width, height, screenshot] of [[1440, 900, process.argv[2]], [390, 844, process.argv[3]]]) {
     await page.setViewportSize({ width, height });
     await open(route);
     assert.equal(await cards.count(), 7);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const ozon = page.getByRole('article', { name: 'Ozon', exact: true });
-    assert.match(await ozon.innerText(), /Предпросмотр[\s\S]*Core HTTP API >=0\.1\.37 <0\.2\.0 · Connector API 1/);
+    assert.match(await ozon.innerText(), /Платный коннектор[\s\S]*Core HTTP API >=0\.1\.37 <0\.2\.0 · Connector API 1/);
     assert.match(await ozon.innerText(), /Коммерческая[\s\S]*GitSell[\s\S]*Сверка статусов заказов/);
     assert.match(await ozon.innerText(), /readwrite[\s\S]*connector:ozon-sandbox/);
     assert.doesNotMatch(await ozon.innerText(), /Неизвестное право/);
@@ -106,6 +122,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     assert.doesNotMatch(await oneC.innerText(), /Импорт заказов|GitSell|Неизвестное право/);
     await checkPending('ru');
     await checkPublicRepositories('Репозиторий');
+    await checkPurchaseLinks('ru');
     assert.equal(await cards.getByRole('button').count(), 0);
     if (width === 390) {
       const code = cards.locator('code').filter({ hasText: /^connector:wildberries-sandbox$/ });
@@ -119,6 +136,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     await open(route + '?lang=en');
     await checkPending('en');
     await checkPublicRepositories('Repository');
+    await checkPurchaseLinks('en');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (width === 390 && process.argv[4]) {
       await page.screenshot({ path: process.argv[4], fullPage: true, style: 'nextjs-portal { display: none; }' });
@@ -162,6 +180,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.equal(await cards.count(), 1);
   await open(route + '?country=US&category=marketplace');
   assert.equal(await page.getByText('По заданным фильтрам ничего не найдено.', { exact: true }).count(), 1);
+  assert.deepEqual(catalogRequests, onPrem ? ['https://gitsell.tech/platform/1sell'] : []);
 
   await open('/shops/a/payment-discrepancies');
   assert.equal(await page.getByText('Открытых расхождений нет.', { exact: true }).count(), 1);
@@ -184,6 +203,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     assert.match(await alerts.innerText(), /Доступ запрещён/);
     assert.equal(await page.getByRole('article').count(), 0);
   }
+  await signIn('appearance-only');
+  await open(route + '?center=1');
+  await page.getByRole('heading', { name: 'Центр расширений', exact: true }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Условия и покупка на GitSell.ru', exact: true }).count(), 0);
   await signIn('');
   const before = requests.length;
   await open(route);
@@ -191,6 +214,28 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.equal(requests.length, before);
 
   await signIn('owner-a');
+  const deliveryPath = join(appDirectory, 'src/app/integrations/delivery.json');
+  const deliveryBytes = await readFile(deliveryPath);
+  const substituted = JSON.parse(deliveryBytes);
+  substituted.connectors['connector.ozon'].listings.ru = 'https://gitsell.ru/msrv-1sell/1sell-connector-wildberries';
+  await writeFile(deliveryPath, JSON.stringify(substituted));
+  await open(route + '?center=1');
+  const ozon = connector('connector.ozon');
+  assert.equal(await ozon.getByRole('link', { name: 'Условия и покупка на GitSell.ru', exact: true }).count(), 0);
+  assert.equal(await cards.getByRole('link', { name: 'Условия и покупка на GitSell.ru', exact: true }).count(), 2);
+  const closed = JSON.parse(deliveryBytes);
+  for (const slug of paidSlugs) closed.connectors[`connector.${slug}`].state = 'sales_closed';
+  await writeFile(deliveryPath, JSON.stringify(closed));
+  for (const [locale, state, purchase, listing] of [
+    ['ru', 'Продажи закрыты', 'Условия и покупка на GitSell.ru', 'Карточка GitSell.ru'],
+    ['en', 'Sales closed', 'Terms and purchase on GitSell.ru', 'GitSell.ru listing'],
+  ]) {
+    await open(route + '?center=1&lang=' + locale);
+    assert.equal(await cards.getByText(state, { exact: false }).count(), 3);
+    assert.equal(await cards.getByRole('link', { name: purchase, exact: true }).count(), 0);
+    assert.equal(await cards.getByRole('link', { name: listing, exact: true }).count(), 3);
+  }
+  await writeFile(deliveryPath, deliveryBytes);
   const snapshot = join(appDirectory, 'src/app/integrations/registry.json');
   const data = JSON.parse(await readFile(snapshot, 'utf8'));
   const legacy = { ...data.connectors.find(item => item.id === 'connector.1c'), license: { type: 'open-source' },
@@ -233,5 +278,5 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.ok(requests.some(([, path, operation]) => path === '/access' && operation === 'integrations.manage'));
   assert.ok(requests.every(([, , , method]) => method === 'GET'));
   assert.deepEqual(errors, []);
-  console.log('Chromium: RU/EN at 1200 and 390 px, pending license, legacy 1C, public links, filters, shop access and invalid registry passed');
+  console.log('Chromium: RU/EN at 1440 and 390 px, three paid links, closed fallback, pending license, filters and role boundaries passed');
 });

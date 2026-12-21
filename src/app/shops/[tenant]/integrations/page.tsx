@@ -34,6 +34,7 @@ function ConnectorCard({ connector, locale, compatibility, manageHref, onPrem, d
   const copy = integrationCopy[locale];
   const center = extensionCenterCopy[locale];
   const release = connectorDelivery(delivery, connector);
+  const purchaseUrl = release?.state === 'paid_listing' ? release.listings?.ru : undefined;
   const countryNames = new Intl.DisplayNames(locale, { type: 'region' });
   const languageNames = new Intl.DisplayNames(locale, { type: 'language' });
   const nameLocale = connector.name[locale] ? locale : 'en';
@@ -42,16 +43,20 @@ function ConnectorCard({ connector, locale, compatibility, manageHref, onPrem, d
   const purpose = connector.capabilities.flatMap(capability => capabilityLabels.get(capability)?.[locale] || []).slice(0, 2);
   return <article className="integration-card" aria-labelledby={connector.id}>
     <h2 id={connector.id} lang={nameLocale}>{connectorName(connector, locale)}</h2>
-    <p>{copy.categories[connector.category]} · {compact && release ? center.states[release.state] : copy.statuses[connector.status]}</p>
+    <p>{copy.categories[connector.category]} · {release && (compact || purchaseUrl) ? center.states[release.state] : copy.statuses[connector.status]}</p>
     {compact && purpose.length > 0 && <p className="center-card-purpose">{purpose.join(' · ')}</p>}
     <dl className="center-card-summary">
       <dt>{copy.publisher}</dt><dd>{connector.publisher}</dd>
       {!compact && <><dt>{copy.version}</dt><dd>{connector.version}</dd></>}
       {release && <><dt>{center.packageVersion}</dt><dd>{release.package_version}</dd>
-        {!compact && <><dt>{center.delivery}</dt><dd>{center.states[release.state]}</dd></>}</>}
+        {!compact && !purchaseUrl && <><dt>{center.delivery}</dt><dd>{center.states[release.state]}</dd></>}</>}
       <dt>{copy.license}</dt><dd>{copy.licenses[connector.license.type]}</dd>
       <dt>{copy.compatibility}</dt><dd>{copy.compatibilityResult[compatibility]}</dd>
     </dl>
+    {purchaseUrl && <>
+      <div className="center-card-actions"><a href={purchaseUrl} rel="noreferrer">{center.purchase}</a></div>
+      <p>{center.paidListingHelp}</p>
+    </>}
     <details className="center-card-details" open={!compact || undefined}>
       <summary>{locale === 'ru' ? 'Требования и возможности' : 'Requirements and capabilities'}</summary>
     <dl>
@@ -85,7 +90,7 @@ function ConnectorCard({ connector, locale, compatibility, manageHref, onPrem, d
       {manageHref && <Link href={manageHref} prefetch={false}>{copy.manageProfile}</Link>}
       {connector.repository && <a href={connector.repository} rel="noreferrer">{copy.repository}</a>}
     </div>
-    <ListingLinks links={release?.listings} locale={locale} />
+    {!purchaseUrl && <ListingLinks links={release?.listings} locale={locale} />}
   </article>;
 }
 

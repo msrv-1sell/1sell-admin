@@ -183,7 +183,9 @@ export function parseRegistry(raw: string | Uint8Array): RegistryResult {
   };
 }
 
-const connectorDeliveryStates = { sales_closed: 'commercial', unpublished: 'pending', public_source: 'open-source', test_only: 'open-source' } as const;
+const connectorDeliveryStates = {
+  sales_closed: 'commercial', paid_listing: 'commercial', unpublished: 'pending', public_source: 'open-source', test_only: 'open-source',
+} as const;
 const storefrontDeliveryStates = {
   builtin: ['template', 'builtin'], community: ['template', 'community'],
   commercial_demo: ['template', 'commercial'], standalone_demo: ['standalone', 'community'],
@@ -209,19 +211,27 @@ export function parseDeliverySnapshot(raw: string | Uint8Array): DeliverySnapsho
   if (!record(payload) || payload.schema_version !== 1 || !onlyKeys(payload, ['schema_version', 'connectors', 'storefronts'])) return;
   const { connectors, storefronts } = payload;
   if (!record(connectors) || !record(storefronts)) return;
-  const metafields = (entry: unknown, key: string, states: object) => record(entry) && onlyKeys(entry, [key, 'state', 'listings']) &&
+  const metafields = (entry: Record<string, unknown>, key: string, states: object) => onlyKeys(entry, [key, 'state', 'listings']) &&
     typeof entry[key] === 'string' && releaseVersion.test(entry[key]) && typeof entry.state === 'string' &&
     Object.hasOwn(states, entry.state) && listingsValid(entry.listings, entry.state);
   if (!Object.entries(connectors).every(([id, entry]) => /^connector\.[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) &&
-      metafields(entry, 'package_version', connectorDeliveryStates)) ||
+      record(entry) && metafields(entry, 'package_version', connectorDeliveryStates) &&
+      (entry.state !== 'paid_listing' || (record(entry.listings) && Object.keys(entry.listings).length === 1 &&
+        typeof entry.listings.ru === 'string'))) ||
       !Object.entries(storefronts).every(([id, entry]) => /^[a-z][a-z0-9-]{2,63}$/.test(id) &&
-        metafields(entry, 'version', storefrontDeliveryStates))) return;
+        record(entry) && metafields(entry, 'version', storefrontDeliveryStates))) return;
   return { connectors: connectors as DeliverySnapshot['connectors'], storefronts: storefronts as DeliverySnapshot['storefronts'] };
 }
 
 export function connectorDelivery(snapshot: DeliverySnapshot | undefined, card: Connector) {
   const entry = snapshot?.connectors[card.id];
-  if (entry && connectorDeliveryStates[entry.state] === card.license.type) return entry;
+  if (!entry || connectorDeliveryStates[entry.state] !== card.license.type) return;
+  if (entry.state === 'paid_listing') {
+    if (card.license.provider !== 'gitsell' || !entry.listings?.ru) return;
+    // First-party profiles use their connector ID in the official GitSell repository path.
+    if (card.publisher === '1sell' && entry.listings.ru !== `https://gitsell.ru/msrv-1sell/1sell-${card.id.replace('.', '-')}`) return;
+  }
+  return entry;
 }
 
 export function storefrontDelivery(snapshot: DeliverySnapshot | undefined, card: Storefront) {
