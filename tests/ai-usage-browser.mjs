@@ -68,7 +68,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     await page.setViewportSize({ width, height });
     for (const [fixture, expected] of cases) {
       usage = fixture;
-      await open('/shops/a');
+      await open('/shops/a#hosting');
       assert.deepEqual(await fields(), expected);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
@@ -80,24 +80,24 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   }
 
   usage = undefined;
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.equal(await panel.count(), 0);
   assert.equal(await hosting.getByRole('heading', { name: 'Тариф SaaS' }).count(), 1);
 
   hostingStatus = 503;
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.match(await hosting.getByRole('alert').innerText(), /Сервис временно недоступен/);
   assert.equal(await panel.count(), 0);
   hostingStatus = 200;
   await signIn('owner-b');
-  await open('/shops/b');
+  await open('/shops/b#hosting');
   assert.deepEqual(await fields(), {
     'Учтено ИИ-токенов за месяц': '9', 'Учтено кредитов GitSell': '1', 'Расчётная стоимость использования': '1,000001 ₽',
   });
 
   await signIn('staff-a');
   const beforeDenied = calls.length;
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.equal(await hosting.count(), 0);
   assert.ok(calls.slice(beforeDenied).every(call => call.path !== '/hosting'));
   assert.ok(calls.filter(call => call.path === '/hosting').every(call => call.method === 'GET'));

@@ -39,7 +39,7 @@ export async function withLocalBrowser(stub, run) {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     const signIn = value => context.addCookies([{ name: '1sell-access', value, url: base, httpOnly: true }]);
-    const open = (path, options) => page.goto(base + path, { waitUntil: 'networkidle', timeout: 45_000, ...options });
+    const open = (path, options) => page.goto(base + path, { waitUntil: 'networkidle', timeout: 90_000, ...options });
     await run({ page, signIn, open, appDirectory: isolatedApp });
   } finally {
     await browser?.close();

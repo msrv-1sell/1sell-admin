@@ -121,7 +121,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   const confirm = channel => row(channel).getByRole('button', { name: 'Подтвердить повтор', exact: true }).click();
 
   await signIn('owner');
-  await open('/shops/a');
+  await open('/shops/a#seller-assistant');
   await hidden(panel);
   await settings.getByText('Доступ ИИ', { exact: true }).click();
   assert.equal(await retryBox(settings).isDisabled(), true);
@@ -244,12 +244,12 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await hidden(table);
   assert.ok(!calls.slice(beforeDenied).some(call => call.method === 'POST' && call.path.endsWith('/confirm')));
 
-  await open('/shops/b');
+  await open('/shops/b#seller-assistant');
   await shown(row('Яндекс Маркет · тест').getByText('Срок истёк', { exact: true }));
   assert.equal(await table.getByRole('rowheader').count(), 1);
   assert.doesNotMatch(await table.innerText(), /Ozon|Wildberries/);
   await signIn('staff');
-  await open('/shops/b');
+  await open('/shops/b#seller-assistant');
   await hidden(panel);
   assert.equal(await retryBox(assistant).count(), 0);
   assert.equal(queued, 1);

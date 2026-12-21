@@ -1,10 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { connectorName, parseRegistry } from './registry';
+import { connectorName, parseDeliverySnapshot, parseRegistry } from './registry';
 
 export function readLocalRegistry() {
   return readFile(join(process.cwd(), 'src/app/integrations/registry.json'))
     .then(parseRegistry, () => ({ status: 'invalid' } as const));
+}
+
+export function readLocalDelivery() {
+  return readFile(join(process.cwd(), 'src/app/integrations/delivery.json')).then(parseDeliverySnapshot, () => undefined);
 }
 
 export async function orderChannelNames(approved: readonly string[]): Promise<Record<string, string>> {

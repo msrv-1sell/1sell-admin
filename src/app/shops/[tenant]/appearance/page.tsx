@@ -10,23 +10,14 @@ import { extensionPlatform } from '../../../extension-compatibility';
 import { isOnPremInstallation } from '../../../installation-mode';
 import { countryOptions } from '../../../integrations/registry';
 import {
-  appearanceLocale, canSelectStorefront, selectedStorefront, storefrontCatalog, type StorefrontCatalog,
+  appearanceLocale, canSelectStorefront, selectedStorefront,
 } from '../../../storefront-catalog';
+import { readStorefrontCatalog } from '../../../storefront-catalog-server';
+import { requestedSetupStep } from '../../../shop-workspace-data';
 import { AppearanceWorkspace } from './workspace';
 
-async function readCatalog(shop: string, token: string, onPrem: boolean): Promise<StorefrontCatalog> {
-  try {
-    return storefrontCatalog(await core<unknown>(shop + '/appearance/storefronts', { token }), onPrem);
-  } catch (error) {
-    const status = error instanceof CoreError ? error.status : undefined;
-    if (status === 404 || status === 405 || status === 501) return { state: 'old' };
-    if (status === 401 || status === 403) return { state: 'denied' };
-    return { state: 'unavailable' };
-  }
-}
-
 export default async function AppearancePage({ params, searchParams }: {
-  params: Promise<{ tenant: string }>; searchParams: Promise<{ lang?: string | string[] }>;
+  params: Promise<{ tenant: string }>; searchParams: Promise<{ lang?: string | string[]; setup?: string | string[] }>;
 }) {
   const [{ tenant }, query] = await Promise.all([params, searchParams]);
   const locale = appearanceLocale(query.lang);
@@ -41,11 +32,11 @@ export default async function AppearancePage({ params, searchParams }: {
     const canWrite = access.operations.includes('appearance.write');
     const [state, catalog, assistant] = await Promise.all([
       core<AppearanceEditor>(shop + '/appearance', { token }),
-      readCatalog(shop, token, onPrem),
+      readStorefrontCatalog(shop, token, onPrem),
       canWrite ? core<AgentSettings>(shop + '/assistant', { token }).catch(() => undefined) : undefined,
     ]);
     if (catalog.state === 'denied') throw new CoreError(403);
-    return { state, catalog, name: access.name, canWrite, canSeeIntegrations: access.operations.includes('integrations.manage'),
+    return { state, catalog, name: access.name, canWrite, owner: access.role === 'owner',
       installedAppearance: extensionPlatform(access.extension_compatibility).appearance,
       canPublish: access.operations.includes('appearance.publish'), canSuggest: assistant?.can_suggest_appearance === true };
   }).catch(error => ({ error: appearanceError(copy, error instanceof CoreError ? error.status : undefined) }));
@@ -56,7 +47,8 @@ export default async function AppearancePage({ params, searchParams }: {
     <p role="alert">{editor.error}</p>
   </main>;
 
-  const { state, catalog, name, canWrite, canPublish, canSuggest, canSeeIntegrations, installedAppearance } = editor;
+  const { state, catalog, name, canWrite, canPublish, canSuggest, owner, installedAppearance } = editor;
+  const setup = owner ? requestedSetupStep(query.setup) : undefined;
   const items = catalog.state === 'ready' ? catalog.items : [];
   const draftCard = state.draft ? selectedStorefront(items, state.draft) : undefined;
   const publishedCard = state.published ? selectedStorefront(items, state.published) : undefined;
@@ -70,9 +62,10 @@ export default async function AppearancePage({ params, searchParams }: {
   return <main lang={locale} className="appearance-page">
     <nav>
       <Link href={href}>{copy.back}</Link>
+      {setup && <a href={`${href}?step=${setup}#first-steps`}>{locale === 'en' ? 'Back to setup' : 'Вернуться в мастер'}</a>}
       {canSuggest && <Link href={href + '#seller-assistant'}>{copy.assistant}</Link>}
-      {onPrem && canSeeIntegrations && <Link href={`${href}/integrations?lang=${locale}`} prefetch={false}>{copy.integrations}</Link>}
-      <Link href={href + '/appearance?lang=' + (locale === 'ru' ? 'en' : 'ru')} lang={locale === 'ru' ? 'en' : 'ru'}
+      <Link href={`${href}/integrations?lang=${locale}&center=1`} prefetch={false}>{locale === 'en' ? 'Extension center' : 'Центр расширений'}</Link>
+      <Link href={href + '/appearance?lang=' + (locale === 'ru' ? 'en' : 'ru') + (setup ? `&setup=${setup}` : '')} lang={locale === 'ru' ? 'en' : 'ru'}
         aria-label={copy.language + ' · ' + (locale === 'ru' ? 'English' : 'Русский')}>
         {locale === 'ru' ? 'English' : 'Русский'}
       </Link>

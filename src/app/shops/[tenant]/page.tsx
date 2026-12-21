@@ -15,6 +15,10 @@ import { isOnPremInstallation } from '../../installation-mode';
 import { readSellerOnboardingLegal, readSellerRestriction, sellerLegalPolicy } from '../../seller-onboarding-legal';
 import { canIssueSellerMcp } from '../../seller-onboarding-legal-data';
 import { SellerServiceRights } from '../../seller-service-rights';
+import { checkoutProviderStatuses } from '../../integrations/checkout-providers';
+import { nextSetupStep, requestedSetupStep, shopFacts } from '../../shop-workspace-data';
+import { ShopOverview, ShopSetup } from '../../shop-workspace';
+import { ShopFragment } from '../../shop-fragment';
 import {
   catalogFilterNames, checkAccess, core, CoreError, failure, nextFulfillment, offset, orderChannels, ordersQuery,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
@@ -42,7 +46,7 @@ const orderDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeSty
 const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
 export default async function ShopPage({ params, searchParams }: {
   params: Promise<{ tenant: string }>;
-  searchParams: Promise<ShopPageQuery & SyncSearchParams>;
+  searchParams: Promise<ShopPageQuery & SyncSearchParams & { step?: string | string[] }>;
 }) {
   const { tenant } = await params;
   const query = await searchParams;
@@ -94,8 +98,10 @@ export default async function ShopPage({ params, searchParams }: {
       const result = await read<Order[]>('orders.read', `/orders?${orderPage}`);
       return result?.data ? { data: result.data.filter(order => canReadOrderSource(order.channel, additional)) } : result;
     }
-    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names, legal, restriction] = await Promise.all([
-      read<Product[]>('catalog.read', `/catalog?${catalogPage}`),
+    const productList = read<Product[]>('catalog.read', `/catalog?${catalogPage}`);
+    const [products, categories, orders, sync, staff, domains, hosting, sale, syncDetail, names, legal, restriction,
+      catalogProbe, webOrderProbe, appearanceProbe, providers] = await Promise.all([
+      productList,
       read<CatalogCategory[]>('catalog.read', '/catalog/categories'),
       readOrders(),
       read<SyncData>('integrations.manage', '/synchronizations'),
@@ -107,24 +113,39 @@ export default async function ShopPage({ params, searchParams }: {
       orderChannelNames(additional),
       !onPrem && shop.role === 'owner' ? readSellerOnboardingLegal(token) : undefined,
       legalMode === 'required' && shop.role === 'owner' && allowed('staff.manage') ? readSellerRestriction(tenant, token) : undefined,
+      !filtered && offset(query.catalog) === 0 ? productList : read<Product[]>('catalog.read', '/catalog?limit=1&offset=0'),
+      channel === null ? undefined : read<Order[]>('orders.read', '/orders?limit=1&offset=0&channel=web'),
+      read<unknown>('appearance.read', '/appearance'),
+      read<unknown>('integrations.manage', '/checkout-providers'),
     ]);
+    const providerStatus = checkoutProviderStatuses(providers?.data);
     return { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-      additional, channel, orderPage, names, restriction, hasLegalReceipt: legal?.receipt?.tenant_id === tenant };
+      additional, channel, orderPage, names, restriction, hasLegalReceipt: legal?.receipt?.tenant_id === tenant,
+      facts: shopFacts({ catalog: catalogProbe?.data, webOrder: webOrderProbe?.data, sale: sale?.data,
+        appearance: appearanceProbe?.data, domains: domains?.data, payment: providerStatus.yookassa, carrier: providerStatus.cdek }) };
   }
 
   const result = await loadShop().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
   const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
-    additional, channel, orderPage, names, restriction, hasLegalReceipt } = result;
+    additional, channel, orderPage, names, restriction, hasLegalReceipt, facts } = result;
   const shopFilters = { ...baseFilters, channel: channel ?? '!' };
   const settings = sale?.data?.settings;
   const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
+  const href = shopHref(tenant);
+  const owner = shop.role === 'owner';
+  const selectedSetupStep = owner ? requestedSetupStep(query.step) : undefined;
+  const setupStep = selectedSetupStep ?? nextSetupStep(facts, onPrem);
+  const workspace = { href, owner, onPrem, facts, operations: shop.operations };
+  const initialScreen = syncSearchRequested ? 'marketplace-imports' : filtered || offset(query.catalog) > 0 ? 'catalog' :
+    query.channel !== undefined || offset(query.orders) > 0 ? 'orders' : selectedSetupStep ? 'first-steps' : undefined;
 
   function pagination(section: 'catalog' | 'orders', hasNext: boolean) {
     const current = offset(query[section]);
     function href(target: number) {
       const params = new URLSearchParams(shopFilters);
       params.set(section, String(target));
+      if (selectedSetupStep) params.set('step', selectedSetupStep);
       return `${shopHref(tenant)}?${params}#${section}`;
     }
     return <nav aria-label={section === 'catalog' ? 'Страницы каталога' : 'Страницы заказов'}>
@@ -136,31 +157,63 @@ export default async function ShopPage({ params, searchParams }: {
   const editProduct = changeShop.bind(null, tenant, 'product');
   const uploadPhoto = changeShop.bind(null, tenant, 'photo');
   return (
-    <main>
-      <nav>
+    <main id="shop-workspace" className="shop-workspace" data-initial-screen={initialScreen}>
+      <ShopFragment key={tenant + ':' + (selectedSetupStep ?? '')} />
+      <nav className="shop-topbar" aria-label="Учётная запись">
         <Link href="/">Мои магазины</Link>
-        {hasLegalReceipt && <Link href={shopHref(tenant) + '/legal-receipt'} prefetch={false}>Квитанция подключения</Link>}
-        {legalMode === 'required' && <Link href="#seller-service-rights">Обращение к оператору</Link>}
-        {allowed(integrationOperation) && <Link href={`${shopHref(tenant)}/integrations`} prefetch={false}>Интеграции</Link>}
-        {hosting && <Link href="#hosting">Тариф SaaS</Link>}
+        {hasLegalReceipt && <Link href={href + '/legal-receipt'} prefetch={false}>Квитанция подключения</Link>}
         <form action={logout}><button>Выйти</button></form>
       </nav>
-      <h1>{shop.name}</h1>
-      <p>{shop.role === 'owner' ? 'Владелец' : 'Сотрудник'} · {shop.tenant_id}</p>
-      {legalMode === 'required' && <SellerServiceRights restriction={restriction}
-        exportHref={orders && allowed('data.export') ? '#orders' : undefined} />}
-      {allowed('appearance.read') && <p><Link href={`${shopHref(tenant)}/appearance`}>Оформление витрины</Link></p>}
-      <SellerAgentPanel tenant={tenant} manageRetries={canManageSyncRetries(shop)} orderNames={names}
-        allowMcpIssue={canIssueSellerMcp(legalMode, restriction)} />
-      {(orders || sync || canReadPaymentDiscrepancies) && <nav aria-label="Работа с заказами">
-        {orders && <Link href="#orders">Заказы</Link>}
-        {sync && <Link href="#marketplace-imports">Синхронизации</Link>}
-        {canReadPaymentDiscrepancies && <Link href={`${shopHref(tenant)}/payment-discrepancies`} prefetch={false}>
-          Журнал расхождений платежей и возвратов
-        </Link>}
-      </nav>}
-
-      {sale && <section id="sale">
+      <header className="shop-header"><h1>{shop.name}</h1>
+        <p>{owner ? 'Владелец' : 'Сотрудник'} <span aria-hidden="true">·</span> {shop.tenant_id}</p></header>
+      <div className="shop-layout">
+      <div className="shop-menu">
+      <div className="shop-menu-bar">
+        <button type="button" className="shop-menu-toggle" aria-controls="shop-navigation" aria-expanded="false">
+          <span>Разделы магазина</span><strong>Обзор</strong>
+        </button>
+        <nav className="shop-shortcuts" aria-label="Быстрые переходы">
+          {owner && <a href="#first-steps" aria-label="Мастер запуска">Мастер</a>}
+          {(allowed(integrationOperation) || allowed('appearance.read')) &&
+            <Link href={href + '/integrations?center=1'} aria-label="Центр расширений" prefetch={false}>Расширения</Link>}
+        </nav>
+      </div>
+      <nav className="shop-navigation" id="shop-navigation" aria-label="Разделы магазина">
+        <div className="shop-nav-group">
+          <p>Работа магазина</p>
+          <a href="#overview" aria-current="location">Обзор</a>
+          {orders && <a href="#orders">Заказы</a>}
+          {products && <a href="#catalog">Каталог</a>}
+          {allowed('appearance.read') && <Link href={href + '/appearance'}>Оформление витрины</Link>}
+          <a href="#seller-assistant">Помощник продавца</a>
+        </div>
+        {(owner || sale || sync || hosting || legalMode === 'required' || allowed(integrationOperation) ||
+          allowed('appearance.read') || staff || domains || canReadPaymentDiscrepancies) && <div className="shop-nav-group">
+          <p>Управление</p>
+          {owner && <a href="#first-steps">Мастер запуска</a>}
+          {(allowed(integrationOperation) || allowed('appearance.read')) &&
+            <Link href={href + '/integrations?center=1'} prefetch={false}>Центр расширений</Link>}
+          {sale && <a href="#sale">Доставка и условия продажи</a>}
+          {allowed('integrations.manage') && <a href="#payment-settings">Платёжное подключение</a>}
+          {sync && <a href="#marketplace-imports">Синхронизации</a>}
+          {canReadPaymentDiscrepancies && <Link href={href + '/payment-discrepancies'}
+            aria-label="Журнал расхождений платежей и возвратов" prefetch={false}>Расхождения платежей</Link>}
+          {staff && <a href="#staff">Сотрудники</a>}
+          {domains && <a href="#domains">Проверенные домены</a>}
+          {hosting && <a href="#hosting">Тариф SaaS</a>}
+          {legalMode === 'required' && <a href="#seller-service-rights">Обращение к оператору</a>}
+        </div>}
+      </nav>
+      </div>
+      <div className="shop-content">
+      {selectedSetupStep && <p className="shop-setup-return"><a href="#first-steps">Вернуться к шагу мастера</a></p>}
+      <div className="shop-default"><ShopOverview {...workspace} /></div>
+      {owner && <div className="shop-area"><ShopSetup {...workspace} step={setupStep} /></div>}
+      {legalMode === 'required' && <div className="shop-area"><SellerServiceRights restriction={restriction}
+        exportHref={orders && allowed('data.export') ? '#orders' : undefined} /></div>}
+      <div className="shop-area"><SellerAgentPanel tenant={tenant} manageRetries={canManageSyncRetries(shop)} orderNames={names}
+        allowMcpIssue={canIssueSellerMcp(legalMode, restriction)} /></div>
+      {sale && <section className="shop-area" id="sale">
         <h2>Доставка и условия продажи</h2>
         {sale.error && <p role="alert">{sale.error}</p>}
         {sale.data && <>
@@ -194,9 +247,12 @@ export default async function ShopPage({ params, searchParams }: {
         </>}
       </section>}
 
-      {products && <section id="catalog">
+      {products && <section className="shop-area shop-quick-area" id="catalog"
+        data-quiet={products.data?.length === 0 && !filtered ? true : undefined}>
         <h2 id="shop-catalog-title">Каталог</h2>
+        <p className="shop-quick-link"><a href="#catalog">Открыть весь каталог</a></p>
         <form key={catalogPage.toString()} action={`${shopHref(tenant)}#catalog`} method="get" className="order-filter">
+          {selectedSetupStep && <input type="hidden" name="step" value={selectedSetupStep} />}
           <input type="hidden" name="orders" value={offset(query.orders)} />
           <input type="hidden" name="channel" value={shopFilters.channel} />
           <label>Название, внешний ID или SKU <input type="search" name="q" maxLength={128} defaultValue={search} /></label>
@@ -218,7 +274,7 @@ export default async function ShopPage({ params, searchParams }: {
         </form>
         {categories?.error && <p role="alert">Категории временно недоступны.</p>}
         {products.error && <p role="alert">{products.error}</p>}
-        {products.data?.length === 0 && <p>{filtered ? 'Товары не найдены.' : 'На этой странице нет товаров.'}</p>}
+        {products.data?.length === 0 && <p className="shop-quick-empty">{filtered ? 'Товары не найдены.' : 'На этой странице нет товаров.'}</p>}
         {products.data && products.data.length > 0 && <div className="table-scroll" role="region" aria-labelledby="shop-catalog-title" tabIndex={0}>
           <table aria-labelledby="shop-catalog-title">
             <thead><tr><th scope="col">Товар</th><th scope="col">Внешний ID</th><th scope="col">Категория</th>
@@ -252,7 +308,7 @@ export default async function ShopPage({ params, searchParams }: {
         {allowed('catalog.write') && <details>
           <summary>Добавить товар или обновить по внешнему ID</summary>
           <ActionForm action={editProduct} submit="Сохранить товар">
-            <label>Внешний ID <input name="external_id" required maxLength={128} /></label>
+            <label id="new-product" tabIndex={-1}>Внешний ID <input name="external_id" required maxLength={128} /></label>
             <label>Название <input name="title" required maxLength={255} /></label>
             <fieldset>
               <legend>Вариант для продажи</legend>
@@ -265,9 +321,12 @@ export default async function ShopPage({ params, searchParams }: {
         </details>}
       </section>}
 
-      {orders && <section id="orders">
+      {orders && <section className="shop-area shop-quick-area" id="orders"
+        data-quiet={orders.data?.length === 0 && !channel ? true : undefined}>
         <h2>Заказы</h2>
+        <p className="shop-quick-link"><a href="#orders">Открыть все заказы</a></p>
         <form action={`${shopHref(tenant)}#orders`} method="get" className="order-filter">
+          {selectedSetupStep && <input type="hidden" name="step" value={selectedSetupStep} />}
           <input type="hidden" name="catalog" value={offset(query.catalog)} />
           {catalogFilterNames.map(name => <input key={name} type="hidden" name={name} value={shopFilters[name]} />)}
           <label>Канал заказов <select name="channel" defaultValue={channel ?? '!'}>
@@ -283,7 +342,7 @@ export default async function ShopPage({ params, searchParams }: {
           </Link>}
         </form>
         {orders.error && <p role="alert">{orders.error}</p>}
-        {orders.data?.length === 0 && <p>{channel ? 'Заказов в этом канале пока нет.' : 'На этой странице нет заказов.'}</p>}
+        {orders.data?.length === 0 && <p className="shop-quick-empty">{channel ? 'Заказов в этом канале пока нет.' : 'На этой странице нет заказов.'}</p>}
         {orders.data?.map(order => {
           const external = order.channel !== null && additional.includes(order.channel);
           const next = external ? null : nextFulfillment(order.status, order.channel);
@@ -308,7 +367,7 @@ export default async function ShopPage({ params, searchParams }: {
         </a>}
       </section>}
 
-      {(sync || syncSearchRequested) && <section id="marketplace-imports" aria-labelledby="marketplace-imports-title">
+      {(sync || syncSearchRequested) && <section className="shop-area" id="marketplace-imports" aria-labelledby="marketplace-imports-title">
         <h2 id="marketplace-imports-title">Синхронизации</h2>
         {canReadSyncDetails ? <SyncDetailSearch key={JSON.stringify([tenant, ...syncFilterNames.map(name => query[name])])}
           href={shopHref(tenant)} shopFilters={shopFilters} filters={syncFilters}
@@ -318,7 +377,7 @@ export default async function ShopPage({ params, searchParams }: {
         {sync?.data && <SyncReport report={sync.data} />}
       </section>}
 
-      {staff && <section>
+      {staff && <section className="shop-area" id="staff">
         <h2>Сотрудники</h2>
         {staff.error && <p role="alert">{staff.error}</p>}
         {staff.data?.map(member => <div key={member.email}>
@@ -333,14 +392,14 @@ export default async function ShopPage({ params, searchParams }: {
         </ActionForm>
       </section>}
 
-      {domains && <section>
+      {domains && <section className="shop-area" id="domains">
         <h2>Проверенные домены</h2>
         {domains.error && <p role="alert">{domains.error}</p>}
         {domains.data && (domains.data.length ? <ul>{domains.data.map(domain => <li key={domain}><a href={`https://${domain}`}>{domain}</a></li>)}</ul> : <p>Проверенных доменов пока нет.</p>)}
         <p>Проверку владения и привязку домена выполняет оператор.</p>
       </section>}
 
-      {allowed('integrations.manage') && <section>
+      {allowed('integrations.manage') && <section className="shop-area" id="payment-settings">
         <h2>Платёжное подключение</h2>
         <ActionForm action={changeShop.bind(null, tenant, 'psp')} submit="Проверить подключение">
           <label>Настройка <select name="profile" defaultValue="configured-test">
@@ -349,8 +408,10 @@ export default async function ShopPage({ params, searchParams }: {
         </ActionForm>
       </section>}
 
-      {hosting && <HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'}
-        billingBlocked={legalMode !== 'pilot'} showLegalCheck={legalMode === 'required' && shop.role === 'owner'} />}
+      {hosting && <div className="shop-area"><HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'}
+        billingBlocked={legalMode !== 'pilot'} showLegalCheck={legalMode === 'required' && shop.role === 'owner'} /></div>}
+      </div>
+      </div>
     </main>
   );
 }

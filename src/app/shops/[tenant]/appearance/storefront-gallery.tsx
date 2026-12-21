@@ -10,7 +10,7 @@ import {
 } from '../../../storefront-catalog';
 import { AppearancePreview } from './preview';
 
-function StorefrontThumbnail({ item, locale }: { item: Storefront; locale: AppearanceLocale }) {
+export function StorefrontThumbnail({ item, locale }: { item: Storefront; locale: AppearanceLocale }) {
   const { preset } = item;
   const copy = appearanceCopy[locale];
   if (!preset) return <div className="storefront-thumbnail storefront-thumbnail-standalone">

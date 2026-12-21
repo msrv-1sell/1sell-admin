@@ -125,7 +125,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await signIn('owner-a');
   for (const [width, height] of [[1440, 1000], [390, 844]]) {
     await page.setViewportSize({ width, height });
-    await open('/shops/a');
+    await open('/shops/a#hosting');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     for (const plan of ['Free', 'Pro', 'Enterprise']) await comparison.getByRole('heading', { name: plan, exact: true }).waitFor();
     const free = comparison.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Free', exact: true }) });
@@ -189,7 +189,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     external_number: 'PRO-PENDING', plan: 'pro', period_status: 'unpaid' });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    await open('/shops/a');
+    await open('/shops/a#hosting');
     const pro = hosting.getByRole('region', { name: 'Счёт за Pro', exact: true });
     await pro.getByRole('status').filter({ hasText: /Счёт PRO-PENDING на 26\s900,00\s*₽ ожидает оплаты/ }).waitFor();
     assert.doesNotMatch(await pro.innerText(), /нет доступного предложения/);
@@ -202,7 +202,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   subscriptionHistory.shift();
   proAnnual = annual;
   proMonthly = null;
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   await show('Новые пакеты сейчас недоступны.');
   assert.equal(await firstPack.count(), 0);
   await packList.getByRole('listitem').filter({ hasText: /AI-FIXTURE-PAID.*Оплачен/ }).waitFor();
@@ -213,7 +213,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await capture('hosting-packs-disabled-390');
 
   remaining = includedRemaining;
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.match(await budget.innerText(), /10\s000 токенов[\s\S]*≈ 8[\s\S]*Осталось в пакетах\s+500\s000/);
   assert.match(await budget.innerText(), /не входят в доступный остаток.*сверке резервов по прежнему лимиту/);
   await capture('hosting-pack-restricted-390');
@@ -224,16 +224,16 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   for (const [amount, expected] of [['0', '0'], ['2999', '0'], ['3000', '≈ 1'], ['3999', '≈ 1'], ['4000', '≈ 2']]) {
     remaining = amount;
     includedRemaining = amount;
-    await open('/shops/a');
+    await open('/shops/a#hosting');
     assert.equal(await budget.getByText('Оценка числа обращений', { exact: true }).locator('xpath=following-sibling::dd').innerText(), expected);
     assert.equal(await button('Выставить счёт за SaaS Pro').count(), 1);
     assert.equal(await button('Выставить счёт за Pro на год').count(), 0);
-    assert.equal(await page.getByText('Сохранить товар', { exact: true }).count(), 1);
+    assert.equal(await page.locator('#catalog button').filter({ hasText: 'Сохранить товар' }).count(), 1);
     if (amount === '2999') await show('Остатка не хватает для нового обращения.');
   }
 
   currentOffers = [{ code: 'alternative', tokens: '432100', amount_kopecks: '12001' }];
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.match(await packs.innerText(), /432\s100 токенов[\s\S]*120,01\s*₽/);
   assert.equal(await firstPack.count(), 0);
   currentOffers = [];
@@ -242,32 +242,34 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(recorded.size, 2);
 
   old = true;
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.match(await budget.innerText(), /Месячный лимит UTC[\s\S]*50\s000/);
   assert.equal(await budget.getByText('Оценка числа обращений', { exact: true }).locator('xpath=following-sibling::dd').innerText(), '≈ 2');
   assert.equal(await packs.count(), 0);
   assert.equal(await button('Выставить счёт за SaaS Pro').count(), 1);
   old = false;
   hostingStatus = 503;
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   await hosting.getByRole('alert').getByText('Сервис временно недоступен.').waitFor();
   assert.equal(await budget.count(), 0);
+  if (await page.locator('.shop-menu-toggle').isVisible()) await page.locator('.shop-menu-toggle').click();
+  await page.locator('.shop-navigation a[href="#catalog"]').click();
   await page.getByText('Добавить товар или обновить по внешнему ID', { exact: true }).click();
   assert.ok(await page.getByRole('button', { name: 'Сохранить товар', exact: true }).isEnabled());
   hostingStatus = 200;
   currentOffers = offers;
   await signIn('viewer-a');
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.equal(await hosting.count(), 1);
   assert.equal(await button('Выставить счёт за SaaS Pro').count(), 0);
   assert.equal(await firstPack.count(), 0);
   await signIn('staff-a');
-  await open('/shops/a');
+  await open('/shops/a#hosting');
   assert.equal(await hosting.count(), 0);
-  await open('/shops/b');
+  await open('/shops/b#hosting');
   await page.getByRole('alert').getByText('Доступ запрещён.').waitFor();
   await signIn('owner-b');
-  await open('/shops/b');
+  await open('/shops/b#hosting');
   assert.doesNotMatch(await hosting.innerText(), /AI-FIXTURE-PAID|PRO-FIXTURE-A|AI-NEW-/);
   assert.doesNotMatch(await hosting.innerText(), /26\s900\s*₽|2\s690\s*₽/);
   assert.deepEqual(pageErrors, []);

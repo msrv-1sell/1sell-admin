@@ -58,12 +58,14 @@ for (const mode of ['on-prem', 'saas']) {
     await page.getByRole('heading', { name: shop.name }).waitFor();
     await page.getByRole('link', { name: 'Журнал расхождений платежей и возвратов' }).waitFor();
     await page.getByRole('link', { name: 'Интеграции' }).waitFor();
+    await page.getByRole('link', { name: 'Помощник продавца', exact: true }).click();
     const localAssistant = page.locator('#seller-assistant');
     await localAssistant.getByText('Доступ ИИ', { exact: true }).waitFor();
     if (mode === 'on-prem') {
       assert.equal(await page.locator('#hosting').count(), 0);
       assert.equal(await page.getByRole('link', { name: 'Тариф SaaS' }).count(), 0);
       assert.doesNotMatch(await localAssistant.textContent(), /seller\.1sell\.ru|Подключение MCP|Токены MCP/);
+      await page.locator('a[href="#catalog"]').filter({ hasText: /^Каталог$/ }).click();
       const catalog = page.locator('#catalog');
       await catalog.getByText('На этой странице нет товаров.').waitFor();
       await catalog.getByText('Добавить товар или обновить по внешнему ID').click();
@@ -76,8 +78,9 @@ for (const mode of ['on-prem', 'saas']) {
       await catalog.getByRole('rowheader', { name: product.title }).waitFor();
       assert.equal(calls.filter(call => call === 'PUT ' + base + '/catalog').length, 1);
     } else {
-      await page.getByRole('link', { name: 'Тариф SaaS' }).waitFor();
+      await page.getByRole('link', { name: 'Тариф SaaS' }).click();
       await page.locator('#hosting').getByRole('alert').getByText('Сервис временно недоступен.').waitFor();
+      await page.getByRole('link', { name: 'Помощник продавца', exact: true }).click();
       await localAssistant.getByText('Подключение MCP', { exact: true }).click();
       await localAssistant.getByText('https://seller.1sell.ru/mcp', { exact: true }).waitFor();
       await localAssistant.getByRole('button', { name: 'Выдать токен MCP' }).waitFor();

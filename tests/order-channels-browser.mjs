@@ -80,7 +80,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   await writeFile(snapshot, JSON.stringify(registry));
 
   await signIn('owner-a');
-  await open('/shops/a?channel=example');
+  await open('/shops/a?channel=example#orders');
   const picker = 'select[name="channel"]';
   const labels = Object.fromEntries(await options('#orders ' + picker));
   assert.equal(labels.example, example.name.ru);
@@ -113,7 +113,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.equal((await extract('/shops/a/export?channel=example&channel=web')).status, 403);
   assert.ok(requests.slice(unapproved).every(req => req.path !== '/orders/export'));
 
-  await open('/shops/a?channel=custom-north');
+  await open('/shops/a?channel=custom-north#orders');
   assert.match(await summaries.first().innerText(), /1\s250,50/);
   assert.doesNotMatch(await summaries.first().innerText(), /₽|€/);
   await open('/shops/a/order?id=north-a&channel=custom-north');
@@ -121,7 +121,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.doesNotMatch(await detail.innerText(), /₽|€/);
   assert.equal((await extract('/shops/a/export?channel=custom-north')).data.orders[0].currency, null);
 
-  await open('/shops/a');
+  await open('/shops/a#seller-assistant');
   const assistant = page.getByRole('region', { name: 'Помощник продавца' });
   await assistant.getByRole('button', { name: 'Показать данные', exact: true }).click();
   const report = assistant.getByRole('region', { name: 'Отчёт · Заказы', exact: true });
@@ -140,7 +140,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   await report.getByRole('row', { name: /north-a/ }).waitFor();
   assert.equal(await report.getByRole('row', { name: /example-a/ }).count(), 0);
   const revoked = requests.length;
-  await open('/shops/a?channel=example');
+  await open('/shops/a?channel=example#orders');
   assert.match(await orders.getByRole('alert').innerText(), /Канал заказов недоступен/);
   assert.equal(await summaries.count(), 0);
   assert.ok(requests.slice(revoked).every(req => req.path !== '/orders'));
@@ -154,19 +154,19 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   assert.match(await detail.getByRole('alert').innerText(), /Доступ запрещён/);
   assert.equal(await detail.getByRole('heading', { name: 'Заказ example-a' }).count(), 0);
 
-  await open('/shops/b?channel=partner-b');
+  await open('/shops/b?channel=partner-b#orders');
   assert.match(await detail.getByRole('alert').innerText(), /Доступ запрещён/);
   await signIn('owner-b');
-  await open('/shops/b?channel=partner-b');
+  await open('/shops/b?channel=partner-b#orders');
   assert.match(await summaries.first().innerText(), /market-b/);
   assert.equal(Object.fromEntries(await options('#orders ' + picker)).example, undefined);
 
   await signIn('staff-a');
-  await open('/shops/a');
+  await open('/shops/a#orders');
   const staffLabels = Object.fromEntries(await options('#orders ' + picker));
   assert.equal(staffLabels['custom-north'], undefined);
   assert.equal(staffLabels['ozon-sandbox'], 'Ozon · песочница');
-  await open('/shops/a?channel=custom-north');
+  await open('/shops/a?channel=custom-north#orders');
   assert.match(await orders.getByRole('alert').innerText(), /Канал заказов недоступен/);
   assert.ok(requests.every(req => req.method === 'GET' || req.path === '/assistant/report/orders'));
   assert.deepEqual(errors, []);

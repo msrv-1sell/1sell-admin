@@ -1,3 +1,5 @@
+import type { Storefront } from '../storefront-catalog';
+
 export const integrationCategories = ['erp', 'marketplace', 'payments', 'shipping'] as const;
 
 // ISO 3166-1 alpha-2, kept local so validation is independent of the runtime locale data.
@@ -148,15 +150,18 @@ function hasDuplicateKeys(json: string) {
   return false;
 }
 
-export function parseRegistry(raw: string | Uint8Array): RegistryResult {
-  let payload: unknown;
+function registryJson(raw: string | Uint8Array): unknown {
   try {
     const json = typeof raw === 'string' ? raw : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
-    payload = JSON.parse(json);
-    if (hasDuplicateKeys(json)) return { status: 'invalid' };
+    const payload: unknown = JSON.parse(json);
+    if (!hasDuplicateKeys(json)) return payload;
   } catch {
-    return { status: 'invalid' };
+    return undefined;
   }
+}
+
+export function parseRegistry(raw: string | Uint8Array): RegistryResult {
+  const payload = registryJson(raw);
   if (!record(payload) || typeof payload.schema_version !== 'number' || !Number.isInteger(payload.schema_version)) {
     return { status: 'invalid' };
   }
@@ -176,6 +181,54 @@ export function parseRegistry(raw: string | Uint8Array): RegistryResult {
       return { ...profile, license: { type: 'pending' } };
     }),
   };
+}
+
+const connectorDeliveryStates = { sales_closed: 'commercial', unpublished: 'pending', public_source: 'open-source', test_only: 'open-source' } as const;
+const storefrontDeliveryStates = {
+  builtin: ['template', 'builtin'], community: ['template', 'community'],
+  commercial_demo: ['template', 'commercial'], standalone_demo: ['standalone', 'community'],
+} as const;
+type Listings = Partial<Record<'ru' | 'tech', string>>;
+type ConnectorDelivery = { package_version: string; state: keyof typeof connectorDeliveryStates; listings?: Listings };
+type StorefrontDelivery = { version: string; state: keyof typeof storefrontDeliveryStates; listings?: Listings };
+export type DeliverySnapshot = { connectors: Record<string, ConnectorDelivery>; storefronts: Record<string, StorefrontDelivery> };
+const releaseVersion = /^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$/;
+const repositoryPath = '[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}';
+const listingUrls = { ru: new RegExp('^https://gitsell\\.ru/' + repositoryPath + '$'),
+  tech: new RegExp('^https://gitsell\\.tech/catalog/' + repositoryPath + '/$') };
+
+function listingsValid(listings: unknown, state: unknown) {
+  if (listings === undefined) return true;
+  return state !== 'unpublished' && state !== 'commercial_demo' && record(listings) && Object.keys(listings).length > 0 &&
+    Object.entries(listings).every(([region, url]) => Object.hasOwn(listingUrls, region) && typeof url === 'string' &&
+      url.trim() === url && listingUrls[region as keyof Listings].test(url));
+}
+
+export function parseDeliverySnapshot(raw: string | Uint8Array): DeliverySnapshot | undefined {
+  const payload = registryJson(raw);
+  if (!record(payload) || payload.schema_version !== 1 || !onlyKeys(payload, ['schema_version', 'connectors', 'storefronts'])) return;
+  const { connectors, storefronts } = payload;
+  if (!record(connectors) || !record(storefronts)) return;
+  const metafields = (entry: unknown, key: string, states: object) => record(entry) && onlyKeys(entry, [key, 'state', 'listings']) &&
+    typeof entry[key] === 'string' && releaseVersion.test(entry[key]) && typeof entry.state === 'string' &&
+    Object.hasOwn(states, entry.state) && listingsValid(entry.listings, entry.state);
+  if (!Object.entries(connectors).every(([id, entry]) => /^connector\.[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) &&
+      metafields(entry, 'package_version', connectorDeliveryStates)) ||
+      !Object.entries(storefronts).every(([id, entry]) => /^[a-z][a-z0-9-]{2,63}$/.test(id) &&
+        metafields(entry, 'version', storefrontDeliveryStates))) return;
+  return { connectors: connectors as DeliverySnapshot['connectors'], storefronts: storefronts as DeliverySnapshot['storefronts'] };
+}
+
+export function connectorDelivery(snapshot: DeliverySnapshot | undefined, card: Connector) {
+  const entry = snapshot?.connectors[card.id];
+  if (entry && connectorDeliveryStates[entry.state] === card.license.type) return entry;
+}
+
+export function storefrontDelivery(snapshot: DeliverySnapshot | undefined, card: Storefront) {
+  const entry = snapshot?.storefronts[card.id];
+  if (entry?.version !== card.version || !entry) return;
+  const [kind, distribution] = storefrontDeliveryStates[entry.state];
+  if (card.kind === kind && card.distribution === distribution) return entry;
 }
 
 export function connectorName(connector: Connector, locale: IntegrationLocale) {

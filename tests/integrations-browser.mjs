@@ -60,9 +60,13 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   page.on('pageerror', error => errors.push(error.message));
   await signIn('owner-a');
   await open('/shops/a');
-  assert.equal(await page.getByRole('heading', { name: 'Синхронизации', exact: true }).count(), 1);
-  assert.equal(await page.getByRole('heading', { name: 'Тариф SaaS', exact: true }).count(), Number(!onPrem));
-  if (!onPrem) assert.equal(await page.locator('#hosting').getByText(/лимит неизвестен/).count(), 2);
+  assert.equal(await page.getByRole('link', { name: 'Синхронизации', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('link', { name: 'Тариф SaaS', exact: true }).count(), Number(!onPrem));
+  if (!onPrem) {
+    await page.getByRole('link', { name: 'Тариф SaaS', exact: true }).click();
+    assert.equal(await page.locator('#hosting').getByText(/лимит неизвестен/).count(), 2);
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+  }
   assert.equal(await alerts.count(), 0);
   await page.getByRole('link', { name: 'Интеграции', exact: true }).click();
   await page.waitForURL('**' + route);

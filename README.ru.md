@@ -60,7 +60,7 @@ CORE_BASE_URL=https://shop.example.com npm start
 
 ## Интеграции
 
-Каталог магазина доступен с правом `integrations.manage` и показывает метаданные из [локального снимка](src/app/integrations/registry.json). Роли интеграционных ключей указаны в карточках для справки. Репозитории в карточках добавляются после проверки публичного доступа в исходном реестре.
+Центр расширений объединяет коннекторы и оформление витрин. Для каталога коннекторов нужно право `integrations.manage`, для витрин — `appearance.read`. Метаданные загружаются из [локального реестра](src/app/integrations/registry.json) и [снимка поставки](src/app/integrations/delivery.json). Версия пакета относится к выпуску. Состояние настроек текущего магазина сообщает Core.
 
 Статусы тестовых профилей ЮKassa и СДЭК кабинет читает из Core для текущего магазина. Они отражают конфигурацию магазина. Тестовые профили настраивает оператор.
 
@@ -71,6 +71,8 @@ CORE_BASE_URL=https://shop.example.com npm start
 ```sh
 npm run registry:import
 npm run registry:import -- --check
+npm run registry:import -- --delivery
+npm run registry:import -- --check --delivery
 ```
 
 Для другого локального снимка передайте путь после `--` или `--check`. Сборка, проверки CI и кабинет используют сохранённую копию.

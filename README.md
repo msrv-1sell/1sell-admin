@@ -85,7 +85,7 @@ Use the actual Core address reachable from the dashboard server. Put the dashboa
 
 ## Integrations
 
-The Integrations catalog reads a checked-in [registry snapshot](src/app/integrations/registry.json). It does not need a remote registry at runtime. `integrations.manage` controls access to the catalog. Integration-key roles in a card describe connector requirements. Core grants permissions separately. For additional order channels returned by Core, the matching registry card supplies the display name. Those orders are read-only in the dashboard.
+The Extension center brings together connector profiles and storefront designs. It reads a checked-in [registry snapshot](src/app/integrations/registry.json) and a separate [delivery snapshot](src/app/integrations/delivery.json) without fetching a remote registry. Core controls access to each catalog and reports what is configured for the current shop. Package versions in the delivery snapshot identify releases. For additional order channels returned by Core, the matching registry card supplies the display name. Those orders are read-only in the dashboard.
 
 YooKassa and CDEK profile indicators reflect test configuration for the current shop. A configured profile indicator does not verify connectivity. Profile management and checks are available only when supported and authorized by Core. The legacy `configured-test` option checks the shop's existing test profile. Use test credentials and a synthetic shop when verifying checkout behavior.
 
@@ -94,6 +94,8 @@ Use these commands to update or check the snapshot against an approved local reg
 ```sh
 npm run registry:import -- /path/to/registry.json
 npm run registry:import -- --check /path/to/registry.json
+npm run registry:import -- --delivery /path/to/delivery.json
+npm run registry:import -- --check --delivery /path/to/delivery.json
 ```
 
 ## SaaS onboarding and documents
