@@ -103,6 +103,10 @@ export function coreResponse(path: string, options?: CoreOptions) {
   return fetchCore(`/api/v1${path}`, options);
 }
 
+export function internalCoreResponse(path: string, options?: CoreOptions) {
+  return fetchCore(`/internal/v1${path}`, options);
+}
+
 export async function requestExistingSellerLoginCode(email: string) {
   const response = await fetchCore('/internal/v1/seller/login-code', {
     method: 'POST', body: { email },

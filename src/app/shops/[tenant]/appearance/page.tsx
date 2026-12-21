@@ -8,6 +8,7 @@ import { checkAccess, core, CoreError, sellerToken, shopApi, shopHref } from '..
 import { ExtensionCatalogLinks } from '../../../extension-catalog-links';
 import { extensionPlatform } from '../../../extension-compatibility';
 import { isOnPremInstallation } from '../../../installation-mode';
+import { canEnrollExtension, enrollmentProductEnabled } from '../../../integrations/extension-enrollment-server';
 import { countryOptions } from '../../../integrations/registry';
 import {
   appearanceLocale, canSelectStorefront, selectedStorefront,
@@ -37,6 +38,8 @@ export default async function AppearancePage({ params, searchParams }: {
     ]);
     if (catalog.state === 'denied') throw new CoreError(403);
     return { state, catalog, name: access.name, canWrite, owner: access.role === 'owner',
+      studioEnrollmentHref: canEnrollExtension(access, 'storefront.studio-pro') ?
+        `${href}/integrations/connect/storefront.studio-pro?lang=${locale}` : undefined,
       installedAppearance: extensionPlatform(access.extension_compatibility).appearance,
       canPublish: access.operations.includes('appearance.publish'), canSuggest: assistant?.can_suggest_appearance === true };
   }).catch(error => ({ error: appearanceError(copy, error instanceof CoreError ? error.status : undefined) }));
@@ -47,7 +50,7 @@ export default async function AppearancePage({ params, searchParams }: {
     <p role="alert">{editor.error}</p>
   </main>;
 
-  const { state, catalog, name, canWrite, canPublish, canSuggest, owner, installedAppearance } = editor;
+  const { state, catalog, name, canWrite, canPublish, canSuggest, owner, installedAppearance, studioEnrollmentHref } = editor;
   const setup = owner ? requestedSetupStep(query.setup) : undefined;
   const items = catalog.state === 'ready' ? catalog.items : [];
   const draftCard = state.draft ? selectedStorefront(items, state.draft) : undefined;
@@ -74,12 +77,13 @@ export default async function AppearancePage({ params, searchParams }: {
     {onPrem && <ExtensionCatalogLinks locale={locale} />}
     <AppearanceWorkspace key={tenant + '/' + locale} state={state} catalog={catalog} tenant={tenant}
       locale={locale} shopName={name} canWrite={canWrite} canSuggest={canSuggest} onPrem={onPrem}
-      installedAppearance={installedAppearance} countries={countryOptions(locale)} />
+      installedAppearance={installedAppearance} studioEnrollmentHref={studioEnrollmentHref} countries={countryOptions(locale)} />
     <section aria-labelledby="appearance-publishing-title">
       <h2 id="appearance-publishing-title">{copy.publishing}</h2>
       <p>{state.published_version ? copy.publishedInUse : copy.defaultInUse}
         {publishedCard && !unavailablePublished && <> <strong>{publishedCard.name[locale]}</strong></>}</p>
-      {onPrem && unavailablePublished && <p role="status">{copy.publishedFallback}</p>}
+      {unavailablePublished && (onPrem || (state.published?.storefront_id === 'studio-pro' && enrollmentProductEnabled('storefront.studio-pro'))) &&
+        <p role="status">{copy.publishedFallback}</p>}
       {canPublish && unavailableDraft && <p>{copy.unavailableSelection}</p>}
       {canPublish && state.draft && <ActionForm action={changeAppearance.bind(null, tenant, 'publish', locale)}
         submit={copy.publish} disabled={unavailableDraft}>

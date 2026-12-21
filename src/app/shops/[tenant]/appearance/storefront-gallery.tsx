@@ -2,10 +2,11 @@
 
 import { useRef, useState, type CSSProperties } from 'react';
 import { appearanceCopy } from '../../../appearance-copy';
+import { extensionEnrollmentCopy } from '../../../integrations/extension-enrollment-copy';
 import type { Appearance } from '../../../appearance-data';
 import type { countryOptions } from '../../../integrations/registry';
 import {
-  canSelectStorefront, selectedStorefront, storefrontAvailability, storefrontCompatibility, storefrontDistributions, storefrontKinds,
+  canSelectStorefront, isEnrollmentStudio, selectedStorefront, storefrontAvailability, storefrontCompatibility, storefrontDistributions, storefrontKinds,
   type AppearanceLocale, type Storefront, type StorefrontCatalog,
 } from '../../../storefront-catalog';
 import { AppearancePreview } from './preview';
@@ -27,9 +28,9 @@ export function StorefrontThumbnail({ item, locale }: { item: Storefront; locale
   </div>;
 }
 
-function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, countryNames }: {
+function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, countryNames, connectHref }: {
   item: Storefront; locale: AppearanceLocale; tags: string[]; onPreview: () => void; installedAppearance?: string;
-  countryNames: ReadonlyMap<string, string>;
+  countryNames: ReadonlyMap<string, string>; connectHref?: string;
 }) {
   const copy = appearanceCopy[locale];
   const language = new Intl.DisplayNames(locale, { type: 'language' });
@@ -54,15 +55,20 @@ function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, co
       <button type="button" className="appearance-button" aria-label={`${copy.preview} · ${item.name[locale]}`} onClick={onPreview}>
         {copy.preview}
       </button>
+      {connectHref && <div className="center-card-actions">
+        <a href={connectHref}>{extensionEnrollmentCopy[locale].title}</a>
+        <p>{extensionEnrollmentCopy[locale].studio}</p>
+      </div>}
     </div>
   </article>;
 }
 
 export function StorefrontGallery({ catalog, locale, shopName, settings, saved, published, isDraft, canWrite,
-    mediaOrigin, onChoose, installedAppearance, countries }: {
+    mediaOrigin, onChoose, installedAppearance, countries, studioEnrollmentHref }: {
   catalog: StorefrontCatalog; locale: AppearanceLocale; shopName: string; settings: Appearance; saved: Appearance;
   published: Appearance | null; isDraft: boolean; canWrite: boolean; mediaOrigin: string | null;
   onChoose: (item: Storefront) => void; installedAppearance?: string; countries: ReturnType<typeof countryOptions>;
+  studioEnrollmentHref?: string;
 }) {
   const copy = appearanceCopy[locale];
   const items = catalog.state === 'ready' ? catalog.items : [];
@@ -113,7 +119,7 @@ export function StorefrontGallery({ catalog, locale, shopName, settings, saved, 
         </div>
         {filtered.length === 0 ? <p role="status">{copy.noMatches}</p> : <div className="storefront-cards">
           {filtered.map(item => <StorefrontCard key={item.id} item={item} locale={locale} installedAppearance={installedAppearance}
-            countryNames={countryNames} tags={[
+            countryNames={countryNames} connectHref={isEnrollmentStudio(item) ? studioEnrollmentHref : undefined} tags={[
             ...(savedCard === item ? [copy.current] : []),
             ...(publishedCard === item ? [copy.published] : []),
             ...(candidate === item && item !== savedCard && item !== publishedCard ? [copy.selected] : []),

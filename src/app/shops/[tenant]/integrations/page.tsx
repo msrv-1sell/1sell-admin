@@ -8,6 +8,9 @@ import { isOnPremInstallation } from '../../../installation-mode';
 import { checkoutProviderIds, checkoutProviderStatuses } from '../../../integrations/checkout-providers';
 import { capabilityLabels, integrationCopy, isKnownPermission } from '../../../integrations/copy';
 import { extensionCenterCopy } from '../../../integrations/center-copy';
+import { extensionEnrollmentCopy } from '../../../integrations/extension-enrollment-copy';
+import { isExtensionEnrollmentProduct } from '../../../integrations/extension-enrollment';
+import { canEnrollExtension } from '../../../integrations/extension-enrollment-server';
 import { readLocalDelivery, readLocalRegistry } from '../../../integrations/local-registry';
 import { integrationSession, readProviderProfile } from '../../../integrations/provider-profile-server';
 import {
@@ -15,7 +18,7 @@ import {
   matchingConnectors, storefrontDelivery, type Connector, type DeliverySnapshot, type IntegrationLocale, type IntegrationQuery,
 } from '../../../integrations/registry';
 import { requestedSetupStep } from '../../../shop-workspace-data';
-import { canSelectStorefront, selectedStorefront, storefrontAvailability, storefrontCompatibility, type Storefront } from '../../../storefront-catalog';
+import { canSelectStorefront, isEnrollmentStudio, selectedStorefront, storefrontAvailability, storefrontCompatibility, type Storefront } from '../../../storefront-catalog';
 import { readStorefrontCatalog } from '../../../storefront-catalog-server';
 import { StorefrontThumbnail } from '../appearance/storefront-gallery';
 
@@ -27,9 +30,9 @@ function ListingLinks({ links, locale }: { links?: { ru?: string; tech?: string 
   </div>;
 }
 
-function ConnectorCard({ connector, locale, compatibility, manageHref, onPrem, delivery, compact }: {
+function ConnectorCard({ connector, locale, compatibility, manageHref, connectHref, onPrem, delivery, compact }: {
   connector: Connector; locale: IntegrationLocale; compatibility: Compatibility; manageHref?: string; onPrem: boolean;
-  delivery?: DeliverySnapshot; compact: boolean;
+  connectHref?: string; delivery?: DeliverySnapshot; compact: boolean;
 }) {
   const copy = integrationCopy[locale];
   const center = extensionCenterCopy[locale];
@@ -54,8 +57,11 @@ function ConnectorCard({ connector, locale, compatibility, manageHref, onPrem, d
       <dt>{copy.compatibility}</dt><dd>{copy.compatibilityResult[compatibility]}</dd>
     </dl>
     {purchaseUrl && <>
-      <div className="center-card-actions"><a href={purchaseUrl} rel="noreferrer">{center.purchase}</a></div>
-      <p>{center.paidListingHelp}</p>
+      <div className="center-card-actions">
+        {connectHref && <Link href={connectHref} prefetch={false}>{extensionEnrollmentCopy[locale].title}</Link>}
+        <a href={purchaseUrl} rel="noreferrer">{center.purchase}</a>
+      </div>
+      <p>{connectHref ? extensionEnrollmentCopy[locale].catalogHelp : center.paidListingHelp}</p>
     </>}
     <details className="center-card-details" open={!compact || undefined}>
       <summary>{locale === 'ru' ? 'Требования и возможности' : 'Requirements and capabilities'}</summary>
@@ -94,8 +100,8 @@ function ConnectorCard({ connector, locale, compatibility, manageHref, onPrem, d
   </article>;
 }
 
-function StorefrontExtension({ item, locale, installed, href, delivery }: {
-  item: Storefront; locale: IntegrationLocale; installed?: string; href: string; delivery?: DeliverySnapshot;
+function StorefrontExtension({ item, locale, installed, href, delivery, connectHref }: {
+  item: Storefront; locale: IntegrationLocale; installed?: string; href: string; delivery?: DeliverySnapshot; connectHref?: string;
 }) {
   const center = extensionCenterCopy[locale];
   const copy = appearanceCopy[locale];
@@ -111,9 +117,13 @@ function StorefrontExtension({ item, locale, installed, href, delivery }: {
       <dt>{copy.compatibility}</dt><dd>{copy.compatibilityResult[storefrontCompatibility(item, installed)]}</dd>
     </dl>
     <p>{copy.availability[availability]}</p>
-    <div className="center-card-actions"><Link href={href + '#storefront-' + item.id} prefetch={false}>
-      {canSelectStorefront(item, installed) ? center.viewStorefront : center.previewStorefront}
-    </Link></div>
+    <div className="center-card-actions">
+      <Link href={href + '#storefront-' + item.id} prefetch={false}>
+        {canSelectStorefront(item, installed) ? center.viewStorefront : center.previewStorefront}
+      </Link>
+      {connectHref && <Link href={connectHref} prefetch={false}>{extensionEnrollmentCopy[locale].title}</Link>}
+    </div>
+    {connectHref && <p>{extensionEnrollmentCopy[locale].studio}</p>}
     <ListingLinks links={release?.listings} locale={locale} />
   </article>;
 }
@@ -171,6 +181,8 @@ export default async function IntegrationsPage({ params, searchParams }: {
   const paramsFor = `lang=${locale}${setup ? '&setup=' + setup : ''}`;
   const appearanceHref = `${href}/appearance?${paramsFor}`;
   const providerHref = (id: string) => `${route}/providers/${id}?${paramsFor}${connected ? '&view=connected' : ''}`;
+  const connectHref = (product: string) => isExtensionEnrollmentProduct(product) && canEnrollExtension(shop, product)
+    ? `${route}/connect/${encodeURIComponent(product)}?lang=${locale}` : undefined;
   const navigation = <nav>
     <Link href={href}>{copy.back}</Link>
     {setup && <a href={`${href}?step=${setup}#first-steps`}>{center.setupBack}</a>}
@@ -268,10 +280,11 @@ export default async function IntegrationsPage({ params, searchParams }: {
         const provider = manageable.find(id => connector.id === 'connector.' + id);
         const manageHref = provider ? providerHref(provider) : undefined;
         return <ConnectorCard key={connector.id} connector={connector} locale={locale} compatibility={compatibility}
-          manageHref={manageHref} onPrem={onPrem} delivery={delivery} compact={unified} />;
+          manageHref={manageHref} connectHref={connectHref(connector.id)} onPrem={onPrem} delivery={delivery} compact={unified} />;
       })}
       {matchingStorefronts.map(item => <StorefrontExtension key={item.id} item={item} locale={locale}
-        href={appearanceHref} installed={platform.appearance} delivery={delivery} />)}
+        href={appearanceHref} installed={platform.appearance} delivery={delivery}
+        connectHref={isEnrollmentStudio(item) ? connectHref('storefront.studio-pro') : undefined} />)}
     </div> : (registry?.status === 'ready' || storefronts?.state === 'ready') &&
       <p>{!unified && registry?.status === 'ready' && !registry.connectors.length ? copy.empty : copy.noMatches}</p>}
     </>}

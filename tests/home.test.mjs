@@ -31,6 +31,35 @@ const syncDetailData = await load('../src/app/sync-detail-data.ts', { './order-c
 const agentPanelData = await load('../src/app/agent-panel-data.ts', {});
 const utcWireDate = await load('../src/app/utc-wire-date.ts', {});
 const manualPaymentData = await load('../src/app/manual-payment-data.ts', { './utc-wire-date': utcWireDate });
+const enrollment = await load('../src/app/integrations/extension-enrollment.ts', { '../utc-wire-date': utcWireDate });
+
+test('extension enrollment response exposes only the intended data to the owner', () => {
+  const { projectEnrollmentStart, projectEnrollmentState, readEnrollmentRequest } = enrollment;
+  const now = Date.parse('2030-01-01T00:00:00Z');
+  const assignment_id = 'e8177695-bf23-4f90-bd7f-7cbd83a5ef89';
+  const expires_at = '2030-01-01T00:15:00.000000Z';
+  const code = '1sell-saas-v1:' + 'a'.repeat(64);
+  const started = { assignment_id, expires_at, code };
+  const privateFields = { purchase_ref: 'synthetic', owner_revision: 4, template_sha256: 'synthetic', bearer: 'discarded' };
+  assert.deepEqual(projectEnrollmentStart({ ...started, ...privateFields }, now), started);
+  assert.equal(projectEnrollmentStart({ ...started, code: code.toUpperCase() }, now), undefined);
+  assert.equal(projectEnrollmentStart({ ...started, expires_at: '2030-01-01T00:15:00.001000Z' }, now), undefined);
+  assert.equal(projectEnrollmentStart({ ...started, expires_at: '2030-01-01T00:15:00Z' }, now), undefined);
+  assert.equal(projectEnrollmentStart(started, Date.parse(expires_at)), undefined);
+  const status = { assignment_id, expires_at, status: 'confirmed', issuance_ready: false };
+  assert.deepEqual(projectEnrollmentState({ ...status, code, ...privateFields }, assignment_id), status);
+  assert.deepEqual(projectEnrollmentState({ ...status, expires_at: null }, assignment_id), { ...status, expires_at: null });
+  const unavailable = { ...status, status: 'unavailable', expires_at: null };
+  assert.deepEqual(projectEnrollmentState(unavailable, assignment_id), unavailable);
+  assert.equal(projectEnrollmentState({ ...status, status: 'pending', expires_at: null }, assignment_id), undefined);
+  assert.equal(projectEnrollmentState({ ...status, issuance_ready: true }), undefined);
+  assert.equal(projectEnrollmentState(status, 'different-id'), undefined);
+  assert.deepEqual(readEnrollmentRequest({ operation: 'status' }), { operation: 'status' });
+  assert.deepEqual(readEnrollmentRequest({ operation: 'confirm', assignment_id }), { operation: 'confirm', assignmentId: assignment_id });
+  assert.equal(readEnrollmentRequest({ operation: 'confirm' }), undefined);
+  assert.equal(readEnrollmentRequest({ operation: 'status', assignment_id, product_id: 'connector.ozon' }), undefined);
+  assert.equal(readEnrollmentRequest({ operation: 'start', code }), undefined);
+});
 
 test('seller BFF enforces the shop boundary and minimizes PSP and export requests', async t => {
   const calls = [];

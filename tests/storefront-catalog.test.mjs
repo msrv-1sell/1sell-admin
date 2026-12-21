@@ -56,3 +56,13 @@ test('only the storefront version authorized by Core in on-prem can be selected 
   assert.equal(canSelectStorefront(card), true);
   assert.equal(storefrontCompatibility(card, 'appearance-v1'), 'compatible');
 });
+
+test('the SaaS test accepts only the exact Studio Pro card made selectable by Core', () => {
+  const studio = { ...card, id: 'studio-pro', version: '1.0.0', distribution: 'commercial' };
+  const allowed = value => canSelectStorefront(storefrontCatalog({ schema_version: 1, items: [value] }, false, true).items[0], 'appearance-v1');
+  assert.equal(allowed({ ...studio, selectable: true }), true);
+  for (const value of [studio, { ...studio, selectable: false }, { ...studio, selectable: 'true' },
+    { ...studio, selectable: true, version: '1.0.1' }, { ...studio, selectable: true, id: 'other-pro' }]) {
+    assert.equal(allowed(value), false);
+  }
+});

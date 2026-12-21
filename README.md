@@ -116,6 +116,10 @@ For strict SaaS onboarding, set `SAAS_LEGAL_MODE=required` in both Core and the 
 
 In `required` mode, `SELLER_LEGAL_CONTACT_URL` can provide an approved HTTPS contact channel. The dashboard does not add seller data to the URL or collect complaints. The owner sees shop restrictions only when Core reports them and grants access. New SaaS and AI pack invoices remain unavailable pending review of the signed individual terms. Existing invoice history remains accessible with the appropriate permission.
 
+## SaaS extension enrollment
+
+The enrollment screen is off by default. In an isolated SaaS acceptance environment, set `SAAS_EXTENSION_ENROLLMENT_ENABLED=1` in the dashboard and configure the corresponding internal seller endpoints in Core. Set `SAAS_EXTENSION_STUDIO_TEST_ENABLED=1` in both environments only for the synthetic Studio Pro scenario. Owners link a GitSell.ru subscription to one shop. Core verifies the link and reports the result separately from extension activation. The dashboard keeps the one-time code in the current page and recovers the status from Core after a reload.
+
 ## Tests and API compatibility
 
 Run these checks from the repository root.

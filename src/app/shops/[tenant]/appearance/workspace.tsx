@@ -12,10 +12,10 @@ import { StorefrontGallery } from './storefront-gallery';
 
 const targets = Object.keys(navigationTargets) as NavigationTarget[];
 
-export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, canWrite, canSuggest, onPrem, installedAppearance, countries }: {
+export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, canWrite, canSuggest, onPrem, installedAppearance, countries, studioEnrollmentHref }: {
   state: AppearanceEditor; catalog: StorefrontCatalog; tenant: string; locale: AppearanceLocale; shopName: string;
   canWrite: boolean; canSuggest: boolean; onPrem: boolean; installedAppearance?: string;
-  countries: ReturnType<typeof countryOptions>;
+  countries: ReturnType<typeof countryOptions>; studioEnrollmentHref?: string;
 }) {
   const copy = appearanceCopy[locale];
   const saved = state.draft ?? state.published ?? defaultAppearance;
@@ -52,7 +52,7 @@ export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, 
 
   return <>
     <StorefrontGallery catalog={catalog} locale={locale} shopName={shopName} installedAppearance={installedAppearance}
-      countries={countries}
+      countries={countries} studioEnrollmentHref={studioEnrollmentHref}
       settings={{ ...settings, logo_url: removeLogo ? null : settings.logo_url, cover_url: removeCover ? null : settings.cover_url }}
       saved={saved} published={state.published} isDraft={state.draft !== null}
       canWrite={canWrite} mediaOrigin={state.media_origin} onChoose={choose} />

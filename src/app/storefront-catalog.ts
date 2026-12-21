@@ -74,13 +74,18 @@ function storefront(value: unknown): value is StorefrontWire {
     (value.distribution === 'builtin' || value.distribution === 'community' || value.distribution === 'commercial');
 }
 
-export function storefrontCatalog(value: unknown, onPrem = false): StorefrontCatalog {
+export function isEnrollmentStudio(item: Storefront) {
+  return item.id === 'studio-pro' && item.version === '1.0.0' && item.kind === 'template' && item.distribution === 'commercial';
+}
+
+export function storefrontCatalog(value: unknown, onPrem = false, saasStudioTest = false): StorefrontCatalog {
   if (!objectWith(value, ['schema_version', 'items'])) return { state: 'unavailable' };
   if (value.schema_version !== 1) return { state: 'unsupported' };
   if (!Array.isArray(value.items) || !value.items.every(storefront) ||
       new Set(value.items.map(item => item.id)).size !== value.items.length) return { state: 'unavailable' };
   return { state: 'ready', items: value.items.map(({ selectable, ...card }) =>
-    onPrem && card.kind === 'template' && card.distribution === 'commercial' && selectable === true
+    selectable === true && card.kind === 'template' && card.distribution === 'commercial' &&
+      (onPrem || (saasStudioTest && isEnrollmentStudio(card)))
       ? { ...card, selectable } : card) };
 }
 

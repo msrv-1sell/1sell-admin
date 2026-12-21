@@ -489,6 +489,14 @@ th[scope="row"] { overflow-wrap: anywhere; }
 .center-card-details { border-block: 1px solid #e1e9f1; padding-block: .6rem; }
 .center-card-actions { display: flex; flex-wrap: wrap; gap: .4rem .8rem; margin-block-start: .55rem; }
 .center-card-actions a { font-weight: 650; }
+.extension-enrollment-page { max-width: 46rem; }
+.extension-enrollment :is(p, time) { overflow-wrap: anywhere; }
+.extension-enrollment-code textarea {
+  box-sizing: border-box; width: 100%; padding: .6rem; resize: none; font-family: monospace;
+  border: 1px solid #8da1b7; border-radius: .35rem; word-break: break-all;
+}
+.extension-enrollment .center-card-actions { align-items: center; }
+.extension-enrollment button:disabled { opacity: .65; cursor: default; }
 .center-storefront .storefront-thumbnail { margin-bottom: .75rem; }
 .extension-center :focus-visible { outline: 2px solid #205f9b; outline-offset: 3px; }
 .extension-center .integration-filters { border: 1px solid #d5e0ec; background: white; border-radius: .6rem; padding: .8rem; }
