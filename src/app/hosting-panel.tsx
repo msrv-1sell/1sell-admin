@@ -4,6 +4,7 @@ import { paidInvoicesUnavailable } from './seller-onboarding-legal-data';
 import { requestProInvoice } from './actions';
 import { AiUsagePanel } from './ai-usage-panel';
 import { AiPackInvoiceForm } from './ai-pack-invoice-form';
+import { HostingLegalPanel } from './hosting-legal-panel';
 import {
   annualSavings, assistantBalance, invoiceAmount, isAiPackOffer, nextUtcMonth, numberLabel, periodLabels, planLabels,
   quotaWarning, usableProQuote, type AiPackInvoice, type Hosting, type HostingInvoice, type ProQuote,
@@ -119,7 +120,8 @@ function SubscriptionOffers({ tenant, monthly, annual, invoices, canIssue, billi
   return <section className="hosting-block" aria-labelledby="hosting-pro-offers">
     <h3 id="hosting-pro-offers">Счёт за Pro</h3>
     <p className="hosting-invoice-feedback" role="status">{pending
-      ? <>Счёт <a href="#hosting-invoices">{pending.external_number}</a> на <Amount value={pending.amount_kopecks} /> ожидает оплаты.</>
+      ? <>Счёт <a href="#hosting-invoices">{pending.external_number}</a> на <Amount value={pending.amount_kopecks} />{' '}
+          {billingBlocked ? 'числится неоплаченным.' : 'ожидает оплаты.'}</>
       : !haveOffers && scheduled
         ? <>Оплаченный период Pro начнётся <UtcTime value={scheduled.period_start} /> UTC.</>
         : !haveOffers && !billingBlocked ? 'Пока нет доступного предложения Pro.' : null}</p>
@@ -219,13 +221,17 @@ function HostingInvoices({ invoices }: { invoices: HostingInvoice[] }) {
   </section>;
 }
 
-export function HostingPanel({ tenant, hosting, canIssue, billingBlocked = false }: {
-  tenant: string; hosting: { data?: Hosting; error?: string }; canIssue: boolean; billingBlocked?: boolean;
+export function HostingPanel({ tenant, hosting, canIssue, billingBlocked, showLegalCheck }: {
+  tenant: string; hosting: { data?: Hosting; error?: string }; canIssue: boolean; billingBlocked: boolean; showLegalCheck: boolean;
 }) {
   const { data } = hosting;
   return <section id="hosting" className="hosting-panel" aria-labelledby="hosting-title">
     <h2 id="hosting-title">Тариф SaaS</h2>
-    {billingBlocked && <p role="status">{paidInvoicesUnavailable} Ранее выставленные счета остаются в истории.</p>}
+    {billingBlocked && <div>
+      <p role="status">{paidInvoicesUnavailable} Ранее выставленные счета остаются в истории.</p>
+      {canIssue && <p>Если платёж по старому счёту уже отправлен, сообщите оператору номер счёта для ручной сверки.</p>}
+    </div>}
+    {showLegalCheck && <HostingLegalPanel key={tenant} tenant={tenant} />}
     {hosting.error && <p role="alert">{hosting.error}</p>}
     {data && <>
       <div className="hosting-current">

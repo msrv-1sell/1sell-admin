@@ -44,6 +44,14 @@ let coreAllowsEnrollment = false;
 let enrollmentEmail;
 let invitationAccepted = false;
 let hasMcpGrant = true;
+let paidStatus = 404;
+const missingOffer = { status: 'missing', reason: 'seller_paid_offer_missing', version: null,
+  amount_kopecks: null, currency: null, period_start: null, period_end: null, valid_until: null };
+const checkedOffer = { status: 'verified', reason: null, version: 'OFFER-A-' + 'A'.repeat(120), amount_kopecks: '269000',
+  currency: 'RUB', period_start: '2099-01-01T00:00:00Z', period_end: '2099-02-01T00:00:00Z',
+  valid_until: '2099-01-15T00:00:00Z', private_url: 'https://private.example.invalid' };
+let paidOffers = { pro: checkedOffer, enterprise: { ...checkedOffer, version: 'ENTERPRISE-A', amount_kopecks: '800000' } };
+const otherOffer = { ...checkedOffer, version: 'ENTERPRISE-B' };
 delete process.env.INTEGRATION_ACCESS_MODE;
 delete process.env.SELLER_LEGAL_CONTACT_URL;
 process.env.SAAS_LEGAL_MODE = scenario === 'pilot' ? 'pilot' : scenario === 'unknown' ? 'unexpected' : 'required';
@@ -139,7 +147,13 @@ const stub = createServer(async (req, res) => {
   if (path === '/seller/shops/a/orders/export') return reply(owner ? 200 : 403, {
     orders: [{ id: 'existing-fixture-order', channel: 'web' }], next_offset: null,
   });
-  if (path === '/seller/shops/b/access') return reply(403, {});
+  if (path === '/seller/shops/b/access') return scenario === 'operator' && token === 'Bearer owner-b'
+    ? reply(200, { tenant_id: 'b', name: 'Другой магазин', role: 'owner', operations: ['billing.manage'] })
+    : reply(403, {});
+  if (path === '/seller/shops/a/hosting/legal') return owner && method === 'GET'
+    ? reply(paidStatus, paidOffers) : reply(403, {});
+  if (path === '/seller/shops/b/hosting/legal') return token === 'Bearer owner-b' && method === 'GET'
+    ? reply(200, { pro: missingOffer, enterprise: otherOffer }) : reply(403, {});
   if (path === '/seller/shops/a/legal/restriction') {
     if (!owner) return reply(403, {});
     return reply(restrictionStatus, restrictionActive ?
@@ -161,11 +175,19 @@ const stub = createServer(async (req, res) => {
     hasMcpGrant = false;
     return reply(204);
   }
+  if (path === '/seller/shops/b/hosting') return reply(200, {
+    plan: 'free', sku_count: 0, sku_limit: 1000, orders_count: 0, orders_limit: 100,
+    agent_orders_count: 0, invoices: [],
+  });
   if (path.endsWith('/hosting')) return reply(200, {
     plan: 'free', sku_count: 0, sku_limit: 1000, orders_count: 0, orders_limit: 100, agent_orders_count: 0,
     pro_quote: { amount_kopecks: '269000', period_start: '2027-01-31T12:30:00Z', period_end: '2027-02-28T12:30:00Z' },
-    invoices: [{ plan: 'pro', external_number: 'HISTORY-FIXTURE', amount_kopecks: '269000', period_start: '2026-01-01T00:00:00Z',
-      period_end: '2026-02-01T00:00:00Z', period_status: 'expired' }],
+    invoices: [
+      { plan: 'pro', external_number: 'HISTORY-FIXTURE', amount_kopecks: '269000', period_start: '2026-01-01T00:00:00Z',
+        period_end: '2026-02-01T00:00:00Z', period_status: 'expired' },
+      { plan: 'pro', external_number: 'PENDING-FIXTURE', amount_kopecks: '269000', period_start: '2099-01-01T00:00:00Z',
+        period_end: '2099-02-01T00:00:00Z', period_status: 'unpaid' },
+    ],
     ai_pack_offers: [{ code: 'ai-500k', tokens: '500000', amount_kopecks: '29000' }],
     ai_pack_invoices: [{ id: '60d86c87-7509-4bb5-b00f-fab31bc5655f', code: 'ai-500k', tokens: '500000',
       amount_kopecks: '29000', external_number: 'PACK-HISTORY-FIXTURE', status: 'paid', paid_at: '2026-12-15T00:00:00Z' }],
@@ -182,7 +204,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   const submit = name => button(name).click();
   const invite = page.getByText('Доступ запрещён.', { exact: true });
   await page.setViewportSize({ width: 390, height: 900 });
-  await open('/');
+  if (scenario !== 'operator') await open('/');
   if (otpOnly) {
     const requestCode = button('Запросить код для входа');
     const notice = 'Если для этого адреса доступен вход по коду, письмо придёт на почту.';
@@ -265,7 +287,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     console.log('Chromium 390: first-owner and invited-staff enrollment, no session on Core refusal, no use of seller-only login routes');
     return;
   }
-  await button('Войти по паролю').waitFor();
+  if (scenario !== 'operator') await button('Войти по паролю').waitFor();
   if (scenario === 'invalid' || scenario === 'unknown') {
     assert.equal(await button('Запросить код').count(), 0);
     assert.equal(await button('Запросить код для входа').count(), scenario === 'invalid' ? 1 : 0);
@@ -293,8 +315,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   }
 
   await signIn('owner-a');
-  await open('/');
+  if (scenario !== 'operator') await open('/');
   if (scenario === 'operator') {
+    page.setDefaultTimeout(45_000);
+    const visit = path => open(path, { waitUntil: 'domcontentloaded', timeout: 90_000 });
     let operatorRequests = 0;
     await page.route(contact, route => {
       operatorRequests++;
@@ -302,7 +326,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     });
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      await open('/shops/a');
+      await visit('/shops/a');
       await attach('Действует ограничение магазина');
       await attach('Проверка материалов магазина');
       assert.equal(await page.locator('#seller-service-rights time').count(), 2);
@@ -314,25 +338,78 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
       assert.equal(operatorRequests, 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.doesNotMatch(await body.innerText(), /HIDDEN_CLAIMANT/);
+      const hosting = page.locator('#hosting');
+      await hosting.getByText('Статус подписанного предложения недоступен.').waitFor();
       assert.equal(await page.getByText('Подключение MCP', { exact: true }).count(), 0);
       await page.getByText('Токены MCP', { exact: true }).click();
       await button('Отозвать токен MCP').waitFor();
       assert.equal(await button('Выдать токен MCP').count(), 0);
-      const hosting = page.locator('#hosting');
-      await hosting.getByText('Новые счета недоступны', { exact: false }).waitFor();
+      await hosting.getByText('Оформление новых счетов отключено.', { exact: false }).waitFor();
+      await hosting.getByText('Если платёж по старому счёту уже отправлен, сообщите оператору номер счёта для ручной сверки.').waitFor();
+      const historicalInvoice = hosting.getByRole('link', { name: 'PENDING-FIXTURE' });
+      assert.equal(await historicalInvoice.getAttribute('href'), '#hosting-invoices');
+      assert.match(await historicalInvoice.locator('..').innerText(), /числится неоплаченным/);
       assert.ok(await hosting.getByText('HISTORY-FIXTURE', { exact: true }).count());
       assert.ok(await hosting.getByText('PACK-HISTORY-FIXTURE', { exact: true }).count());
       assert.equal(await hosting.getByRole('button', { name: /выставить счёт|выставить счёт за пакет/i }).count(), 0);
       await screenshot('legal-restriction-billing-' + width);
     }
     restrictionStatus = 404;
-    await open('/shops/a');
+    await visit('/shops/a');
     await attach('Не удалось загрузить сведения об ограничениях.', false);
     assert.doesNotMatch(await body.innerText(), /Действует ограничение магазина|действующего ограничения нет/);
     restrictionStatus = 200;
     restrictionActive = false;
-    await open('/shops/a');
+    await visit('/shops/a');
     await attach('По данным сервиса действующего ограничения нет.');
+    const paidCheck = page.getByRole('region', { name: 'Проверка условий Pro и Enterprise' });
+    const proCheck = paidCheck.getByRole('article', { name: 'Pro', exact: true });
+    const enterpriseCheck = paidCheck.getByRole('article', { name: 'Enterprise', exact: true });
+    const refresh = paidCheck.getByRole('button', { name: 'Обновить статус' });
+    paidStatus = 200;
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await refresh.click();
+      await proCheck.getByText(checkedOffer.version, { exact: true }).waitFor();
+      await enterpriseCheck.getByText('ENTERPRISE-A', { exact: true }).waitFor();
+      await proCheck.getByText('Проверка действует до (UTC)').waitFor();
+      assert.equal(await proCheck.locator('time[datetime]').count(), 3);
+      assert.ok(await proCheck.getByText(/2\s690,00\s₽/).count());
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.doesNotMatch(await paidCheck.innerText(), /private\.example/);
+      assert.equal(await paidCheck.getByRole('button').count(), 1);
+      const hosting = page.locator('#hosting');
+      await hosting.getByText('Оформление новых счетов отключено.', { exact: false }).waitFor();
+      assert.equal(await hosting.getByRole('button', { name: /выставить счёт|активировать тариф/i }).count(), 0);
+      if (process.argv[3]) await paidCheck.screenshot({ path: join(process.argv[3], `paid-offer-reviewed-${width}.png`) });
+    }
+    paidOffers = {
+      pro: { ...checkedOffer, status: 'stale', reason: 'seller_paid_offer_changed', valid_until: null },
+      enterprise: { ...paidOffers.enterprise, status: 'stale', reason: 'seller_paid_authority_changed', valid_until: null },
+    };
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await proCheck.getByText(/Условия предложения изменились/).waitFor();
+    await enterpriseCheck.getByText(/повторная проверка условий и допуска магазина/).waitFor();
+    assert.equal(await paidCheck.locator('time').count(), 0);
+    assert.doesNotMatch(await paidCheck.innerText(), /OFFER-A|ENTERPRISE-A/);
+
+    paidOffers = { pro: { ...checkedOffer, valid_until: null }, enterprise: missingOffer };
+    await refresh.click();
+    await proCheck.getByText('Статус проверки недоступен.').waitFor();
+    await enterpriseCheck.getByText('Нет подтверждённого предложения для этого тарифа.').waitFor();
+    assert.doesNotMatch(await paidCheck.innerText(), /OFFER-A/);
+
+    const foreign = await page.request.get(new URL('/shops/b/hosting/legal', page.url()).href);
+    assert.equal(foreign.status(), 403);
+    await signIn('owner-b');
+    await visit('/shops/b');
+    await enterpriseCheck.getByText('ENTERPRISE-B', { exact: true }).waitFor();
+    assert.doesNotMatch(await paidCheck.innerText(), /OFFER-A|ENTERPRISE-A/);
+    assert.equal(await page.locator('#hosting').getByText('HISTORY-FIXTURE', { exact: true }).count(), 0);
+    await signIn('owner-a');
+    await visit('/shops/a');
+    await proCheck.getByText('Статус проверки недоступен.').waitFor();
+    assert.doesNotMatch(await paidCheck.innerText(), /ENTERPRISE-B/);
     await page.getByText('Подключение MCP', { exact: true }).click();
     const issue = button('Выдать токен MCP');
     await issue.waitFor();
@@ -341,22 +418,39 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     await issue.click();
     await issue.locator('xpath=ancestor::form').getByRole('status').getByText('Доступ запрещён.').waitFor();
     assert.ok(!calls.some(call => call.method === 'POST' && call.path.endsWith('/assistant/mcp-grants')));
-    await open('/shops/a');
+    await visit('/shops/a');
+    await proCheck.getByText('Статус проверки недоступен.').waitFor();
     await page.getByText('Токены MCP', { exact: true }).click();
     await submit('Отозвать токен MCP');
     await page.getByText('Токены MCP', { exact: true }).waitFor({ state: 'detached' });
     assert.ok(calls.some(call => call.method === 'DELETE' && call.path.includes('/assistant/mcp-grants/')));
     const reads = calls.filter(call => call.path.endsWith('/legal/restriction')).length;
+    const billingReads = calls.filter(call => call.path.endsWith('/hosting/legal')).length;
     await signIn('staff-a');
-    await open('/shops/a');
+    await visit('/shops/a');
     assert.equal(calls.filter(call => call.path.endsWith('/legal/restriction')).length, reads);
+    assert.equal(await paidCheck.count(), 0);
+    assert.equal((await page.request.get(new URL('/shops/a/hosting/legal', page.url()).href)).status(), 403);
+    assert.equal(calls.filter(call => call.path.endsWith('/hosting/legal')).length, billingReads);
     assert.doesNotMatch(await body.innerText(), /Действует ограничение магазина|действующего ограничения нет/);
-    await open('/shops/b');
+    await visit('/shops/b');
     await invite.waitFor();
     assert.equal(await page.locator('#seller-service-rights').count(), 0);
+
+    await page.clock.install({ time: new Date() });
+    paidOffers = { pro: { ...checkedOffer, valid_until: new Date(Date.now() + 45_000).toISOString() }, enterprise: missingOffer };
+    await signIn('owner-a');
+    await visit('/shops/a');
+    await proCheck.getByText(checkedOffer.version, { exact: true }).waitFor();
+    paidStatus = 503;
+    await page.clock.fastForward(46_000);
+    await paidCheck.getByRole('alert').getByText(/Не удалось получить статус проверки/).waitFor();
+    assert.doesNotMatch(await paidCheck.innerText(), /OFFER-A|Подписанное предложение сверено/);
+    assert.ok(await page.locator('#hosting').getByText('HISTORY-FIXTURE', { exact: true }).count());
+
     assert.equal(operatorRequests, 0);
     assert.ok(!calls.some(call => call.method === 'POST' && call.path.includes('/hosting/')));
-    console.log('Chromium 390/1440: restriction, release, denied stale MCP issuance, grant revocation, export and invoice history');
+    console.log('Chromium 390/1440: paid offer status, stale terms, authority, expiry, old Core, two shops, staff denial, invoice history and seller restriction');
     return;
   }
   if (scenario === 'pilot') {

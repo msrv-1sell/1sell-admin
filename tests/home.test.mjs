@@ -667,6 +667,119 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     assert.equal(calls.length, start + 2);
     assert.ok(calls.slice(start).every(([method]) => method === 'GET'));
   });
+
+  await t.test('paid offer status is read only, private and scoped to the current owner and shop', async task => {
+    const config = ['INTEGRATION_ACCESS_MODE', 'SAAS_LEGAL_MODE'];
+    const previous = config.map(key => process.env[key]);
+    task.after(() => config.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    }));
+    process.env.INTEGRATION_ACCESS_MODE = 'saas';
+    process.env.SAAS_LEGAL_MODE = 'required';
+    const hostingLegal = await load('../src/app/hosting-legal-data.ts', { './seller-legal-config': legalConfig });
+    const route = await load('../src/app/shops/[tenant]/hosting/legal/route.ts', {
+      '../../../../core': core, '../../../../hosting-legal-data': hostingLegal,
+      '../../../../installation-mode': installationMode, '../../../../seller-onboarding-legal': legal,
+    });
+    const access = tenant => `${prefix}/${tenant}/access?operation=billing.manage`;
+    const status = tenant => `${prefix}/${tenant}/hosting/legal`;
+    const missing = { status: 'missing', reason: 'seller_paid_offer_missing', valid_until: null };
+    let currentCore = true;
+    let tenantA = { ...shop, operations: ['billing.manage'] };
+    reply = path => {
+      if (path === access('a') && calls.at(-1)[3] === 'Bearer synthetic') return Response.json(tenantA);
+      if (path === access('b') && calls.at(-1)[3] === 'Bearer other') return Response.json({ ...tenantA, tenant_id: 'b' });
+      if (path === status('a') && currentCore) return Response.json({
+        pro: { ...missing, diagnostics: 'discarded' }, enterprise: missing, tenant_notes: 'discarded',
+      });
+      if (path === status('b')) return Response.json({ pro: { ...missing, status: 'not_available' }, enterprise: missing });
+      return Response.json({ diagnostic: 'discarded' }, { status: path === status('a') ? 404 : 403 });
+    };
+    const read = async tenant => {
+      const request = new Request(`https://seller.example/shops/${tenant}/hosting/legal`);
+      const response = await route.GET(request, { params: Promise.resolve({ tenant }) });
+      assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+      return [response.status, await response.json()];
+    };
+    const savedCookie = cookie;
+    task.after(() => { cookie = savedCookie; });
+    cookie = undefined;
+    const start = calls.length;
+    assert.deepEqual(await read('a'), [401, { error: 401 }]);
+    assert.equal(calls.length, start);
+    cookie = { value: 'synthetic' };
+    assert.deepEqual(await read('b'), [403, { error: 403 }]);
+    assert.equal(calls.at(-1)[1], access('b'));
+    for (const denied of [
+      { ...tenantA, tenant_id: 'b' }, { ...tenantA, role: 'staff' }, { ...tenantA, operations: [] },
+    ]) {
+      tenantA = denied;
+      assert.deepEqual(await read('a'), [403, { error: 403 }]);
+      assert.equal(calls.at(-1)[1], access('a'));
+    }
+    tenantA = { ...shop, operations: ['billing.manage'] };
+    const [ok, result] = await read('a');
+    assert.equal(ok, 200);
+    assert.deepEqual(Object.keys(result), ['pro', 'enterprise']);
+    assert.deepEqual(Object.keys(result.pro), ['status', 'message']);
+    assert.equal(calls.at(-1)[1], status('a'));
+    currentCore = false;
+    assert.deepEqual(await read('a'), [404, { error: 404 }]);
+    cookie = { value: 'other' };
+    assert.equal((await read('b'))[1].pro.status, 'not_available');
+    assert.equal(calls.at(-1)[1], status('b'));
+    const end = calls.length;
+    process.env.SAAS_LEGAL_MODE = 'pilot';
+    assert.deepEqual(await read('a'), [404, { error: 404 }]);
+    process.env.SAAS_LEGAL_MODE = 'required';
+    process.env.INTEGRATION_ACCESS_MODE = 'on-prem';
+    assert.deepEqual(await read('a'), [404, { error: 404 }]);
+    assert.equal(calls.length, end);
+    assert.ok(calls.slice(start).every(([method, , body]) => method === 'GET' && body === undefined));
+  });
+});
+
+test('paid status gives only verified terms before the applicable deadline', async () => {
+  const config = await load('../src/app/seller-legal-config.ts', {});
+  const { projectHostingLegal } = await load('../src/app/hosting-legal-data.ts', { './seller-legal-config': config });
+  const pro = {
+    status: 'verified', reason: null, version: 'OFFER-TEST-B', amount_kopecks: '269000', currency: 'RUB',
+    period_start: '2027-01-01T00:00:00Z', period_end: '2027-02-01T00:00:00Z', valid_until: '2027-01-02T00:00:00Z',
+    authority_sha256: 'discarded', operator_document: 'https://private.example.invalid',
+  };
+  const enterprise = { status: 'missing', reason: 'seller_paid_offer_missing', valid_until: null };
+  const deadline = Date.parse(pro.valid_until);
+  const read = (check, now = deadline - 1) => projectHostingLegal({ pro: check, enterprise }, now).pro;
+  assert.deepEqual(read(pro), { status: 'verified', version: pro.version, amountKopecks: '269000',
+    periodStart: pro.period_start, periodEnd: pro.period_end, validUntil: pro.valid_until });
+  assert.equal(read(pro, deadline).status, 'expired');
+  assert.equal(read(pro, deadline).version, undefined);
+  const large = read({ ...pro, amount_kopecks: '9223372036854775807', version: 'A'.repeat(128) });
+  assert.equal(large.amountKopecks, '9223372036854775807');
+  assert.equal(large.version.length, 128);
+  for (const change of [
+    { valid_until: null }, { valid_until: undefined }, { valid_until: '2027-01-02T12:00:00' },
+    { valid_until: '2027-01-02T03:00:00+03:00' }, { period_end: pro.period_start },
+    { period_end: '2027-02-31T00:00:00Z' }, { valid_until: '2027-02-02T00:00:00Z' },
+    { amount_kopecks: '9223372036854775808' }, { currency: 'USD' }, { version: 'ru-2026-12-15.2' },
+    { version: pro.operator_document }, { reason: 'seller_paid_authority_changed' },
+  ]) {
+    const rejected = read({ ...pro, ...change });
+    assert.equal(rejected.status, 'not_available');
+    assert.equal(rejected.version, undefined);
+  }
+  for (const [status, reason, expected] of [
+    ['stale', 'seller_paid_offer_changed', /Условия предложения изменились/],
+    ['stale', 'seller_paid_authority_changed', /повторная проверка условий и допуска магазина/],
+    ['stale', 'discarded', /Прежняя проверка больше не подходит/],
+    ['expired', 'seller_paid_evidence_expired', /Срок проверки истёк/],
+  ]) {
+    const rejected = read({ ...pro, status, reason, valid_until: null });
+    assert.match(rejected.message, expected);
+    assert.equal(rejected.version, undefined);
+  }
+  assert.equal(projectHostingLegal({ pro }), undefined);
 });
 
 test('seller notices only show restriction facts returned by Core', async () => {

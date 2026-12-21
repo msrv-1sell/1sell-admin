@@ -350,7 +350,7 @@ export default async function ShopPage({ params, searchParams }: {
       </section>}
 
       {hosting && <HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'}
-        billingBlocked={legalMode !== 'pilot'} />}
+        billingBlocked={legalMode !== 'pilot'} showLegalCheck={legalMode === 'required' && shop.role === 'owner'} />}
     </main>
   );
 }

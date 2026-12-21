@@ -6,7 +6,7 @@ export type LegalReceipt = LegalManifest & { tenant_id: string; accepted_at: str
 
 export const legalUnavailable = 'Подключение магазина сейчас недоступно. Проверьте допуск и документы у оператора сервиса.';
 export const legalChanged = 'Редакция или условия подключения изменились. Откройте актуальные документы и подтвердите их заново.';
-export const paidInvoicesUnavailable = 'Новые счета недоступны до проверки подписанного индивидуального приложения и поручения.';
+export const paidInvoicesUnavailable = 'Оформление новых счетов отключено.';
 
 const restrictionReasons = {
   operator_review: 'Проверка оператором сервиса',

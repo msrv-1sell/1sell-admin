@@ -21,9 +21,13 @@ export function sellerLegalHttpsUrl(value: unknown) {
   }
 }
 
+export function isDraftSellerLegalVersion(value: string) {
+  return /^RU-2026-12-15\.[12]$/i.test(value);
+}
+
 export function sellerLegalVersion(value: unknown): value is string {
   return typeof value === 'string' && value === value.trim() && !!value &&
-    Array.from(value).length <= 64 && !/[\u0000-\u001f\u007f]/.test(value) && !/^RU-2026-12-15\.[12]$/i.test(value);
+    Array.from(value).length <= 64 && !/[\u0000-\u001f\u007f]/.test(value) && !isDraftSellerLegalVersion(value);
 }
 
 export function parseSellerLegalDocuments(value: unknown): SellerLegalDocuments | undefined {

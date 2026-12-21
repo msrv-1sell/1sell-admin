@@ -179,6 +179,8 @@ th[scope="row"] { overflow-wrap: anywhere; }
 .hosting-card dl { display: grid; gap: .4rem; margin: .75rem 0 0; }
 .hosting-card dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .4rem; }
 .hosting-card dl dd { margin: 0; font-weight: 600; }
+.hosting-legal .hosting-cards { margin-top: .75rem; }
+.hosting-legal .hosting-card dd { min-width: 0; overflow-wrap: anywhere; }
 .hosting-price, .hosting-saving { font-weight: 650; }
 .hosting-saving { color: #176049; font-size: .875rem; }
 .hosting-offer form { margin-top: .75rem; }
