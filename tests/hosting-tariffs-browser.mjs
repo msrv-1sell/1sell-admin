@@ -103,7 +103,8 @@ const stub = createServer(async (req, res) => {
   return send(404, {});
 });
 
-await withLocalBrowser(stub, async ({ page, open, signIn }) => {
+await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
+  const open = path => visit(path, { waitUntil: 'load' });
   const hosting = page.locator('#hosting');
   const budget = hosting.getByRole('region', { name: 'Токены встроенного помощника' });
   const comparison = hosting.getByRole('region', { name: 'Сравнение тарифов' });
@@ -275,6 +276,25 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await open('/shops/b#hosting');
   assert.doesNotMatch(await hosting.innerText(), /AI-FIXTURE-PAID|PRO-FIXTURE-A|AI-NEW-/);
   assert.doesNotMatch(await hosting.innerText(), /26\s900\s*₽|2\s690\s*₽/);
+  await signIn('owner-a');
+  proAnnual = annual;
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await open('/shops/a?lang=en#hosting');
+    assert.equal(await hosting.getAttribute('lang'), 'en');
+    await hosting.getByRole('heading', { name: 'SaaS plan', exact: true }).waitFor();
+    await hosting.getByRole('region', { name: 'Assistant tokens' }).getByText('Estimated requests', { exact: true }).waitFor();
+    await hosting.getByRole('region', { name: 'Compare plans' }).getByText(/Generating illustrations from text is unavailable even with AI packs/).waitFor();
+    await hosting.getByRole('region', { name: 'AI token packs', exact: true }).getByRole('heading', { name: '500,000 tokens' }).waitFor();
+    assert.match(await hosting.innerText(), /2,690\s+RUB[\s\S]*26,900\s+RUB/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture('hosting-en-' + width);
+  }
+  await button('Issue an annual Pro invoice').click();
+  await show('The SaaS invoice has been issued.');
+  assert.deepEqual(calls.filter(call => call.route === '/hosting/invoices').at(-1).body, annual);
+  await button('Issue an invoice for 500,000 tokens').click();
+  await show('Invoice AI-NEW-3 has been issued and is awaiting payment.');
   assert.deepEqual(pageErrors, []);
   console.log('Chromium: tariff comparison, exact offers and estimates, boundaries, independent subscriptions, pack retries, history, old Core and tenant boundaries passed');
 });

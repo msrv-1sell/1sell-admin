@@ -2,10 +2,11 @@ import { checkAccess, core, CoreError, sellerToken, shopApi } from '../../../../
 import { projectHostingLegal } from '../../../../hosting-legal-data';
 import { isOnPremInstallation } from '../../../../installation-mode';
 import { sellerLegalPolicy } from '../../../../seller-onboarding-legal';
+import { sellerLanguage } from '../../../../seller-language';
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 
-export async function GET(_request: Request, { params }: { params: Promise<{ tenant: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ tenant: string }> }) {
   try {
     if (isOnPremInstallation() || sellerLegalPolicy().mode !== 'required') throw new CoreError(404);
     const { tenant } = await params;
@@ -15,7 +16,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ten
       throw new CoreError(403);
     }
     const upstream = await core<unknown>(shopApi(tenant) + '/hosting/legal', { token });
-    const result = projectHostingLegal(upstream);
+    const language = sellerLanguage(new URL(request.url).searchParams.get('lang'));
+    const result = projectHostingLegal(upstream, Date.now(), language);
     if (!result) throw new CoreError(502);
     return Response.json(result, { headers });
   } catch (error) {

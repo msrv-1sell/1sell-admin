@@ -7,6 +7,7 @@ import { CatalogGalleryEditor } from './catalog-gallery';
 import { CatalogSpecificationsEditor } from './catalog-specifications';
 import { CatalogAssistantPanel } from './assistant/panel';
 import { legalAiUnavailable, sellerLegalPolicy } from '../../../seller-onboarding-legal';
+import { sellerLanguage, sellerText } from '../../../seller-language';
 
 type Variant = {
   id: string;
@@ -53,10 +54,13 @@ export default async function ProductPage({ params, searchParams }: {
 }) {
   const { tenant } = await params;
   const query = await searchParams;
+  const language = sellerLanguage(query.lang);
+  const t = sellerText(language);
   const externalId = query.external_id;
   const variantOffset = offset(query.variants);
-  const filters = shopPageFilters(query);
-  const back = <Link href={`${shopHref(tenant)}?${new URLSearchParams(filters)}#catalog`}>К каталогу</Link>;
+  const filters = { ...shopPageFilters(query), ...(language === 'en' ? { lang: language } : {}) };
+  const back = <Link href={`${shopHref(tenant)}?${new URLSearchParams(filters)}#catalog`} lang={language}>
+    {t('К каталогу', 'Back to catalog')}</Link>;
   const canUseAssistant = sellerLegalPolicy().mode === 'pilot';
 
   async function loadProduct() {
@@ -95,11 +99,14 @@ export default async function ProductPage({ params, searchParams }: {
     <p>Внешний ID <code>{product.external_id}</code></p>
     {product.description_md && <p className="product-description">{product.description_md}</p>}
     {assistant?.kind === 'ready' && <CatalogAssistantPanel key={JSON.stringify([tenant, product.external_id])} state={assistant.state}
-      endpoint={shopHref(tenant) + '/product/assistant'} externalId={product.external_id} remaining={assistant.remaining}
+      endpoint={shopHref(tenant) + '/product/assistant'} externalId={product.external_id} remaining={assistant.remaining} language={language}
       description={product.description_md} specifications={product.specifications} gallery={product.gallery} />}
-    {assistant?.kind === 'forbidden' && <p className="catalog-ai-access">Помощник недоступен. Доступ к блоку каталога выдаёт владелец магазина.</p>}
-    {assistant?.kind === 'unavailable' && <p className="catalog-ai-access" role="status">Помощник временно недоступен. Ручное редактирование доступно.</p>}
-    {!canUseAssistant && editable && <p className="catalog-ai-access" role="status">{legalAiUnavailable}</p>}
+    {assistant?.kind === 'forbidden' && <p className="catalog-ai-access" lang={language}>{t('Помощник недоступен. Доступ к блоку каталога выдаёт владелец магазина.',
+      'The assistant is unavailable. The shop owner controls access to the catalog assistant.')}</p>}
+    {assistant?.kind === 'unavailable' && <p className="catalog-ai-access" lang={language} role="status">{t('Помощник временно недоступен. Ручное редактирование доступно.',
+      'The assistant is temporarily unavailable. You can still edit the product manually.')}</p>}
+    {!canUseAssistant && editable && <p className="catalog-ai-access" lang={language} role="status">{t(legalAiUnavailable,
+      'Product AI requires separate approval in this mode. You can still edit the product manually.')}</p>}
     <section>
       <h2>Характеристики товара</h2>
       <CatalogSpecificationsEditor key={product.external_id} initial={product.specifications}

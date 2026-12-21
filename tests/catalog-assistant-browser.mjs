@@ -147,7 +147,8 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   const displayed = text => panel.getByText(text, { exact: true }).waitFor();
   const viewportSafe = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const capture = async name => {
-    if (process.argv[2]) await panel.screenshot({ path: join(process.argv[2], name + '.png') });
+    if (process.argv[2]) await panel.screenshot({ path: join(process.argv[2], name + '.png'),
+      style: 'nextjs-portal { display: none; }' });
   };
   const start = () => page.getByText('Помощник для карточки', { exact: true }).click();
   await page.route('http://127.0.0.1:' + stub.address().port + '/media/**',
@@ -424,20 +425,34 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
 
   budget = 2999;
   await open(path + '&lang=en');
-  await start();
-  assert.deepEqual(await actionValues(), actions.filter(action => action !== 'generate'));
+  const chooseEnglish = panel.getByLabel('Assistant action', { exact: true });
+  const createEnglish = () => button('Create draft').click();
+  const englishReview = panel.getByRole('form', { name: 'Assistant draft' });
+  await page.getByText('Product assistant', { exact: true }).click();
+  assert.equal(await panel.getAttribute('lang'), 'en');
+  assert.deepEqual(await chooseEnglish.locator('option').evaluateAll(options => options.map(option => option.value)),
+    actions.filter(action => action !== 'generate'));
+  assert.equal(await chooseEnglish.locator('option[value="content"]').textContent(), 'Description and specifications');
+  await displayed(/This request reserves 3,000 tokens before it runs/);
   const beforeThreshold = providerCalls;
-  await create();
-  await displayed(/Лимит ИИ исчерпан/);
+  await createEnglish();
+  await displayed(/The AI limit is exhausted/);
   assert.equal(providerCalls, beforeThreshold);
   const requestIdAtThreshold = writes.at(-1).body.request_id;
   budget = 3000;
-  await create();
-  await review.waitFor();
+  await createEnglish();
+  await englishReview.getByRole('heading', { name: 'Suggested specifications' }).waitFor();
+  await englishReview.getByLabel('Suggested description').waitFor();
+  await englishReview.getByText(/Actual usage/).waitFor();
   assert.equal(writes.at(-1).body.request_id, requestIdAtThreshold);
   assert.equal(providerCalls, beforeThreshold + 1);
   assert.equal(budget, 2877);
   assert.ok(await manual.getByRole('button', { name: 'Добавить характеристику' }).isEnabled());
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await viewportSafe();
+    await capture('assistant-en-' + width);
+  }
 
   selfHosted = true;
   await open(path);

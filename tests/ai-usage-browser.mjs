@@ -39,7 +39,8 @@ const stub = createServer((req, res) => {
     pro_quote: invoice, invoices: [{ ...invoice, external_number: 'SaaS-test-1', plan: 'pro', period_status: 'active' }] });
 });
 
-await withLocalBrowser(stub, async ({ page, open, signIn }) => {
+await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
+  const open = path => visit(path, { waitUntil: 'load' });
   const hosting = page.locator('#hosting');
   const panel = hosting.getByRole('region', { name: 'Использование ИИ за месяц (UTC)' });
   const fields = async () => Object.fromEntries(await panel.locator('dl').evaluate(list =>
@@ -93,6 +94,12 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await open('/shops/b#hosting');
   assert.deepEqual(await fields(), {
     'Учтено ИИ-токенов за месяц': '9', 'Учтено кредитов GitSell': '1', 'Расчётная стоимость использования': '1,000001 ₽',
+  });
+  await open('/shops/b?lang=en#hosting');
+  const english = hosting.getByRole('region', { name: 'Monthly AI usage (UTC)' });
+  assert.deepEqual(await english.locator('dl').evaluate(list => Object.fromEntries([...list.querySelectorAll('dt')]
+    .map(term => [term.textContent, term.nextElementSibling.textContent]))), {
+    'AI tokens recorded this month': '9', 'GitSell credits recorded': '1', 'Estimated usage cost': '1.000001 RUB',
   });
 
   await signIn('staff-a');

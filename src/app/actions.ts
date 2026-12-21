@@ -1,5 +1,7 @@
 'use server';
 
+import { sellerLanguage, sellerText, type SellerLanguage } from './seller-language';
+
 import { additionalOrderReadChannels, canReadOrderSource } from './order-channels';
 
 import { cookies } from 'next/headers';
@@ -370,9 +372,11 @@ async function billingOwner(tenant: string) {
 }
 
 export async function requestProInvoice(tenant: string, _: FormResult, data: FormData): Promise<FormResult> {
+  const language = sellerLanguage(data.get('display_language'));
+  const t = sellerText(language);
   try {
     const token = await billingOwner(tenant);
-    if (sellerLegalPolicy().mode !== 'pilot') return { message: paidInvoicesUnavailable };
+    if (sellerLegalPolicy().mode !== 'pilot') return { message: t(paidInvoicesUnavailable, 'New invoices are disabled.') };
     const amount = field(data, 'amount_kopecks', 12);
     if (!positiveDecimal(amount)) throw new CoreError(400);
     await core(`${shopApi(tenant)}/hosting/invoices`, {
@@ -382,19 +386,23 @@ export async function requestProInvoice(tenant: string, _: FormResult, data: For
       },
     });
     revalidatePath(shopHref(tenant));
-    return { message: 'Счёт за SaaS выставлен.' };
+    return { message: t('Счёт за SaaS выставлен.', 'The SaaS invoice has been issued.') };
   } catch (error) {
     if (error instanceof CoreError && error.status === 409) {
-      return { message: 'Условия изменились. Обновите страницу и проверьте сумму и период.' };
+      return { message: t('Условия изменились. Обновите страницу и проверьте сумму и период.',
+        'The terms have changed. Refresh the page and check the amount and billing period.') };
     }
-    return { message: failure(error) };
+    return { message: failure(error, language) };
   }
 }
 
-export async function requestAiPackInvoice(tenant: string, offer: AiPackOffer, requestId: string): Promise<{ message: string; issued: boolean }> {
+export async function requestAiPackInvoice(tenant: string, offer: AiPackOffer, requestId: string,
+    displayLanguage?: SellerLanguage): Promise<{ message: string; issued: boolean }> {
+  const language = sellerLanguage(displayLanguage);
+  const t = sellerText(language);
   try {
     const token = await billingOwner(tenant);
-    if (sellerLegalPolicy().mode !== 'pilot') return { message: paidInvoicesUnavailable, issued: false };
+    if (sellerLegalPolicy().mode !== 'pilot') return { message: t(paidInvoicesUnavailable, 'New invoices are disabled.'), issued: false };
     if (!isAiPackOffer(offer) || typeof requestId !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) throw new CoreError(400);
     const invoice = await core<AiPackInvoice>(shopApi(tenant) + '/hosting/ai-pack-invoices', {
@@ -402,14 +410,16 @@ export async function requestAiPackInvoice(tenant: string, offer: AiPackOffer, r
       body: { request_id: requestId, code: offer.code, tokens: offer.tokens, amount_kopecks: offer.amount_kopecks },
     });
     revalidatePath(shopHref(tenant));
-    const message = invoice.status === 'paid' ? `Счёт ${invoice.external_number} уже оплачен.`
-      : `Счёт ${invoice.external_number} выставлен и ожидает оплаты.`;
+    const number = invoice.external_number;
+    const message = invoice.status === 'paid' ? t(`Счёт ${number} уже оплачен.`, `Invoice ${number} has already been paid.`)
+      : t(`Счёт ${number} выставлен и ожидает оплаты.`, `Invoice ${number} has been issued and is awaiting payment.`);
     return { message, issued: true };
   } catch (error) {
     const conflict = error instanceof CoreError && error.status === 409;
     return { issued: false, message: conflict
-      ? 'Предложение изменилось или этот запрос уже использован для другого счёта. Обновите страницу.'
-      : failure(error) };
+      ? t('Предложение изменилось или этот запрос уже использован для другого счёта. Обновите страницу.',
+        'The offer has changed or this request was already used for another invoice. Refresh the page.')
+      : failure(error, language) };
   }
 }
 

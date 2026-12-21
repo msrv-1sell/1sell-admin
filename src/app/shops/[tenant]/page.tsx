@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ActionForm } from '../../action-form';
 import type { Hosting } from '../../hosting-data';
 import { HostingPanel } from '../../hosting-panel';
+import { sellerLanguage, type SellerLanguage } from '../../seller-language';
 import { SellerAgentPanel } from '../../seller-agent-panel';
 import { canManageSyncRetries } from '../../agent-panel-data';
 import { integrationOperation } from '../../integrations/registry';
@@ -53,6 +54,7 @@ export default async function ShopPage({ params, searchParams }: {
 }) {
   const { tenant } = await params;
   const query = await searchParams;
+  const language = sellerLanguage(query.lang);
   const baseFilters = shopPageFilters(query);
   const onPrem = isOnPremInstallation();
   const legalMode = sellerLegalPolicy().mode;
@@ -74,12 +76,12 @@ export default async function ShopPage({ params, searchParams }: {
     const orderPage = ordersQuery(pageSize, offset(query.orders), channel ?? '');
     const allowed = (operation: string) => shop.operations.includes(operation);
     const canReadSyncDetails = syncDetailOperations.every(allowed);
-    async function read<T>(operation: string, path: string) {
+    async function read<T>(operation: string, path: string, errorLanguage?: SellerLanguage) {
       if (!allowed(operation)) return undefined;
       try {
         return { data: await core<T>(shopApi(tenant) + path, { token }) };
       } catch (error) {
-        return { error: failure(error) };
+        return { error: failure(error, errorLanguage) };
       }
     }
     async function readSyncDetail(): Promise<{ data?: SyncDetail; error?: string } | undefined> {
@@ -114,7 +116,7 @@ export default async function ShopPage({ params, searchParams }: {
       read<SyncData>('integrations.manage', '/synchronizations'),
       read<Staff[]>('staff.manage', '/staff'),
       read<string[]>('domains.manage', '/domains'),
-      onPrem ? undefined : read<Hosting>('billing.manage', '/hosting'),
+      onPrem ? undefined : read<Hosting>('billing.manage', '/hosting', language),
       read<PublishedSaleTerms>('sale.manage', '/sale-terms'),
       readSyncDetail(),
       orderChannelNames(additional),
@@ -137,7 +139,7 @@ export default async function ShopPage({ params, searchParams }: {
   if ('error' in result) return <main><Link href="/">Магазины и вход</Link><p role="alert">{result.error}</p></main>;
   const { shop, allowed, products, categories, orders, sync, staff, domains, hosting, sale, canReadSyncDetails, syncDetail,
     additional, channel, orderPage, names, restriction, hasLegalReceipt, facts, manualPayment } = result;
-  const shopFilters = { ...baseFilters, channel: channel ?? '!' };
+  const shopFilters = { ...baseFilters, channel: channel ?? '!', ...(language === 'en' ? { lang: language } : {}) };
   const settings = sale?.data?.settings;
   const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
   const href = shopHref(tenant);
@@ -210,7 +212,7 @@ export default async function ShopPage({ params, searchParams }: {
             aria-label="Журнал расхождений платежей и возвратов" prefetch={false}>Расхождения платежей</Link>}
           {staff && <a href="#staff">Сотрудники</a>}
           {domains && <a href="#domains">Проверенные домены</a>}
-          {hosting && <a href="#hosting">Тариф SaaS</a>}
+          {hosting && <a href="#hosting" lang={language}>{language === 'en' ? 'SaaS plan' : 'Тариф SaaS'}</a>}
           {legalMode === 'required' && <a href="#seller-service-rights">Обращение к оператору</a>}
         </div>}
       </nav>
@@ -263,6 +265,7 @@ export default async function ShopPage({ params, searchParams }: {
         <h2 id="shop-catalog-title">Каталог</h2>
         <p className="shop-quick-link"><a href="#catalog">Открыть весь каталог</a></p>
         <form key={catalogPage.toString()} action={`${shopHref(tenant)}#catalog`} method="get" className="order-filter">
+          {language === 'en' && <input type="hidden" name="lang" value={language} />}
           {selectedSetupStep && <input type="hidden" name="step" value={selectedSetupStep} />}
           <input type="hidden" name="orders" value={offset(query.orders)} />
           <input type="hidden" name="channel" value={shopFilters.channel} />
@@ -427,7 +430,7 @@ export default async function ShopPage({ params, searchParams }: {
         </ActionForm>}
       </section>}
 
-      {hosting && <div className="shop-area"><HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'}
+      {hosting && <div className="shop-area"><HostingPanel tenant={tenant} hosting={hosting} canIssue={shop.role === 'owner'} language={language}
         billingBlocked={legalMode !== 'pilot'} showLegalCheck={legalMode === 'required' && shop.role === 'owner'} /></div>}
       </div>
       </div>

@@ -1,4 +1,5 @@
 import type { AiUsage } from './ai-usage-panel';
+import type { SellerLanguage } from './seller-language';
 
 export type ProQuote = {
   amount_kopecks: string;
@@ -50,23 +51,28 @@ export type Hosting = {
 };
 
 export const planLabels: Record<string, string> = { free: 'Free', pro: 'Pro', enterprise: 'Enterprise' };
-export const periodLabels: Record<HostingPeriodStatus, string> = {
-  unpaid: 'Ожидает оплаты', scheduled: 'Оплачен, начнётся позже', active: 'Действует', expired: 'Завершён',
+export const periodLabels: Record<SellerLanguage, Record<HostingPeriodStatus, string>> = {
+  ru: { unpaid: 'Ожидает оплаты', scheduled: 'Оплачен, начнётся позже', active: 'Действует', expired: 'Завершён' },
+  en: { unpaid: 'Awaiting payment', scheduled: 'Paid, starts later', active: 'Active', expired: 'Ended' },
 };
 
-const integers = new Intl.NumberFormat('ru-RU');
-const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
+const integers = { ru: new Intl.NumberFormat('ru-RU'), en: new Intl.NumberFormat('en-GB') };
+const rubles = {
+  ru: new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' }),
+  en: new Intl.NumberFormat('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+};
 
-export function numberLabel(value: bigint | number) {
-  return integers.format(value);
+export function numberLabel(value: bigint | number, language: SellerLanguage = 'ru') {
+  return integers[language].format(value);
 }
 
-export function invoiceAmount(kopecks: string | bigint, showWholeDecimals = false) {
+export function invoiceAmount(kopecks: string | bigint, showWholeDecimals = false, language: SellerLanguage = 'ru') {
   const amount = BigInt(kopecks);
   const fractional = amount % 100n;
-  if (!fractional && !showWholeDecimals) return `${numberLabel(amount / 100n)} ₽`;
-  return rubles.formatToParts(amount / 100n)
+  if (!fractional && !showWholeDecimals) return `${numberLabel(amount / 100n, language)} ${language === 'en' ? 'RUB' : '₽'}`;
+  const formatted = rubles[language].formatToParts(amount / 100n)
     .map(part => part.type === 'fraction' ? fractional.toString().padStart(2, '0') : part.value).join('');
+  return language === 'en' ? `${formatted} RUB` : formatted;
 }
 
 export function positiveDecimal(value: unknown): value is string {

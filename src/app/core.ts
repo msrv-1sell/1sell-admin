@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { orderChannels } from './order-channels';
+import { sellerText, type SellerLanguage } from './seller-language';
 
 export { orderChannels } from './order-channels';
 export { orderStatusLabel } from './order-status';
@@ -41,7 +42,7 @@ export function catalogSearch(value: unknown) {
   return typeof value === 'string' ? value.trim().slice(0, 128) : '';
 }
 
-export type ShopPageQuery = Partial<Record<'catalog' | 'orders' | 'channel' | 'q' | 'category' | 'min_price' | 'max_price', string | string[]>>;
+export type ShopPageQuery = Partial<Record<'catalog' | 'orders' | 'channel' | 'q' | 'category' | 'min_price' | 'max_price' | 'lang', string | string[]>>;
 export const catalogFilterNames = ['q', 'category', 'min_price', 'max_price'] as const;
 
 export function shopPageFilters(query: ShopPageQuery) {
@@ -61,19 +62,20 @@ export class CoreError extends Error {
   }
 }
 
-export function failure(error: unknown) {
+export function failure(error: unknown, language: SellerLanguage = 'ru') {
+  const t = sellerText(language);
   const messages: Record<number, string> = {
-    400: 'Проверьте введённые данные.',
-    401: 'Войдите снова или проверьте данные для входа.',
-    403: 'Доступ запрещён.',
-    404: 'Запись не найдена.',
-    409: 'Действие недоступно в текущем состоянии.',
-    410: 'Срок действия приглашения истёк.',
-    413: 'Загрузите фото размером до 900 КБ.',
-    422: 'Проверьте введённые данные.',
-    429: 'Слишком много запросов. Повторите позже.',
+    400: t('Проверьте введённые данные.', 'Check the information you entered.'),
+    401: t('Войдите снова или проверьте данные для входа.', 'Sign in again or check your sign-in details.'),
+    403: t('Доступ запрещён.', 'Access denied.'),
+    404: t('Запись не найдена.', 'Record not found.'),
+    409: t('Действие недоступно в текущем состоянии.', 'This action is unavailable in the current state.'),
+    410: t('Срок действия приглашения истёк.', 'The invitation has expired.'),
+    413: t('Загрузите фото размером до 900 КБ.', 'Upload a photo no larger than 900 KB.'),
+    422: t('Проверьте введённые данные.', 'Check the information you entered.'),
+    429: t('Слишком много запросов. Повторите позже.', 'Too many requests. Try again later.'),
   };
-  return (error instanceof CoreError && messages[error.status]) || 'Сервис временно недоступен.';
+  return (error instanceof CoreError && messages[error.status]) || t('Сервис временно недоступен.', 'The service is temporarily unavailable.');
 }
 
 type CoreOptions = { method?: string; body?: object; token?: string; timeout?: number; idempotencyKey?: string };

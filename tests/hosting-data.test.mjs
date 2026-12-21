@@ -40,6 +40,9 @@ test('annual savings compares the two quoted prices in kopecks, and only valid A
   assert.match(invoiceAmount('269000'), /^2\s690\s₽$/);
   assert.match(invoiceAmount('269000', true), /^2\s690,00\s₽$/);
   assert.match(invoiceAmount('123450000000000033'), /^1\s234\s500\s000\s000\s000,33\s₽$/);
+  assert.match(invoiceAmount('269000', false, 'en'), /^2,690\sRUB$/);
+  assert.match(invoiceAmount('269000', true, 'en'), /^2,690\.00\sRUB$/);
+  assert.match(invoiceAmount('123450000000000033', false, 'en'), /^1,234,500,000,000,000\.33\sRUB$/);
   const offered = { code: 'any-other-pack', amount_kopecks: '12345', tokens: '9007199254740991' };
   assert.equal(isAiPackOffer(offered), true);
   for (const invalid of [{ ...offered, code: 'Unknown/' }, { ...offered, amount_kopecks: '0' },

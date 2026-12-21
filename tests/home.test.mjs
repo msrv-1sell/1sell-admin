@@ -30,6 +30,7 @@ const orderStatus = await load('../src/app/order-status.ts', {});
 const syncDetailData = await load('../src/app/sync-detail-data.ts', { './order-channels': orderChannels });
 const agentPanelData = await load('../src/app/agent-panel-data.ts', {});
 const utcWireDate = await load('../src/app/utc-wire-date.ts', {});
+const language = await load('../src/app/seller-language.ts', {});
 const manualPaymentData = await load('../src/app/manual-payment-data.ts', { './utc-wire-date': utcWireDate });
 const enrollment = await load('../src/app/integrations/extension-enrollment.ts', { '../utc-wire-date': utcWireDate });
 
@@ -83,6 +84,7 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     set: (name, value, options) => { cookie = { name, value, options }; },
   }) };
   const core = await load('../src/app/core.ts', {
+    './seller-language': language,
     'next/headers': headers,
     './order-channels': orderChannels,
     './order-status': orderStatus,
@@ -94,6 +96,7 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
   });
   const installationMode = await load('../src/app/installation-mode.ts', {});
   const actions = await load('../src/app/actions.ts', {
+    './seller-language': language,
     './core': core,
     './installation-mode': installationMode,
     './order-channels': orderChannels,
@@ -709,9 +712,10 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     process.env.INTEGRATION_ACCESS_MODE = 'saas';
     process.env.SAAS_LEGAL_MODE = 'required';
     const hostingLegal = await load('../src/app/hosting-legal-data.ts', {
-      './seller-legal-config': legalConfig, './utc-wire-date': utcWireDate,
+      './seller-legal-config': legalConfig, './utc-wire-date': utcWireDate, './seller-language': language,
     });
     const route = await load('../src/app/shops/[tenant]/hosting/legal/route.ts', {
+      '../../../../seller-language': language,
       '../../../../core': core, '../../../../hosting-legal-data': hostingLegal,
       '../../../../installation-mode': installationMode, '../../../../seller-onboarding-legal': legal,
     });
@@ -729,8 +733,8 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
       if (path === status('b')) return Response.json({ pro: { ...missing, status: 'not_available' }, enterprise: missing });
       return Response.json({ diagnostic: 'discarded' }, { status: path === status('a') ? 404 : 403 });
     };
-    const read = async tenant => {
-      const request = new Request(`https://seller.example/shops/${tenant}/hosting/legal`);
+    const read = async (tenant, query = '') => {
+      const request = new Request(`https://seller.example/shops/${tenant}/hosting/legal${query}`);
       const response = await route.GET(request, { params: Promise.resolve({ tenant }) });
       assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
       return [response.status, await response.json()];
@@ -757,6 +761,9 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     assert.deepEqual(Object.keys(result), ['pro', 'enterprise']);
     assert.deepEqual(Object.keys(result.pro), ['status', 'message']);
     assert.equal(calls.at(-1)[1], status('a'));
+    assert.deepEqual((await read('a', '?lang=en'))[1].pro,
+      { status: 'missing', message: 'There is no verified offer for this plan.' });
+    assert.equal(calls.at(-1)[1], status('a'));
     currentCore = false;
     assert.deepEqual(await read('a'), [404, { error: 404 }]);
     cookie = { value: 'other' };
@@ -776,7 +783,7 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
 test('paid status gives only verified terms before the applicable deadline', async () => {
   const config = await load('../src/app/seller-legal-config.ts', {});
   const { projectHostingLegal } = await load('../src/app/hosting-legal-data.ts', {
-    './seller-legal-config': config, './utc-wire-date': utcWireDate,
+    './seller-legal-config': config, './utc-wire-date': utcWireDate, './seller-language': language,
   });
   const pro = {
     status: 'verified', reason: null, version: 'OFFER-TEST-B', amount_kopecks: '269000', currency: 'RUB',
@@ -814,6 +821,10 @@ test('paid status gives only verified terms before the applicable deadline', asy
     assert.match(rejected.message, expected);
     assert.equal(rejected.version, undefined);
   }
+  assert.deepEqual(projectHostingLegal({ pro, enterprise }, deadline, 'en'), {
+    pro: { status: 'expired', message: 'The verification has expired. The operator needs to check the offer again.' },
+    enterprise: { status: 'missing', message: 'There is no verified offer for this plan.' },
+  });
   assert.equal(projectHostingLegal({ pro }), undefined);
 });
 
@@ -850,9 +861,9 @@ test('sync details accept one exact filter, marketplace channels and the documen
 });
 
 test('SaaS usage distinguishes legacy totals, known estimates and events without a price', async () => {
-  const { AiUsagePanel } = await load('../src/app/ai-usage-panel.tsx', { 'react/jsx-runtime': jsxRuntime });
-  const fields = usage => {
-    const html = renderToStaticMarkup(createElement(AiUsagePanel, { usage }));
+  const { AiUsagePanel } = await load('../src/app/ai-usage-panel.tsx', { 'react/jsx-runtime': jsxRuntime, './seller-language': language });
+  const fields = (usage, lang = 'ru') => {
+    const html = renderToStaticMarkup(createElement(AiUsagePanel, { usage, language: lang }));
     return Object.fromEntries([...html.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)]
       .map(([, label, value]) => [label, value.replace(/\s/g, ' ')]));
   };
@@ -877,6 +888,10 @@ test('SaaS usage distinguishes legacy totals, known estimates and events without
     'Учтено ИИ-токенов за месяц': '123', 'Расходы на ИИ за месяц': '0 ₽',
   });
   assert.equal(fields({ tokens: '1234', cost_microrubles: '1500000' })['Расходы на ИИ за месяц'], '1,5 ₽');
+  assert.deepEqual(fields({ ...priced, tokens: '1234', unpriced_events: '1' }, 'en'), {
+    'AI tokens recorded this month': '1,234', 'GitSell credits recorded': '7', 'Estimated usage cost': 'Full estimate unavailable',
+    'Known portion of the cost': '0.0175 RUB', 'Events without a cost estimate': '1',
+  });
 });
 
 test('retry proposals use the cabinet session and only the documented preview and confirmation fields', async t => {
@@ -923,6 +938,7 @@ test('retry proposals use the cabinet session and only the documented preview an
     return Response.json(savedRecord());
   });
   const core = await load('../src/app/core.ts', {
+    './seller-language': language,
     'next/headers': { cookies: async () => ({ get: () => ({ value: token }) }) },
     './order-channels': orderChannels, './order-status': orderStatus,
   });
@@ -1011,6 +1027,7 @@ test('payment discrepancy journal scopes read-only filters and output to an auth
   });
 
   const core = await load('../src/app/core.ts', {
+    './seller-language': language,
     'next/headers': { cookies: async () => ({ get: () => ({ value: token }) }) },
     './order-channels': orderChannels,
     './order-status': orderStatus,
@@ -1159,6 +1176,7 @@ test('seller order detail renders refunds from each authorized Core response', a
   });
 
   const core = await load('../src/app/core.ts', {
+    './seller-language': language,
     'next/headers': { cookies: async () => ({ get: () => ({ value: token }) }) },
     './order-channels': orderChannels,
     './order-status': orderStatus,
