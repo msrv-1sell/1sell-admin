@@ -221,7 +221,9 @@ export default async function IntegrationsPage({ params, searchParams }: {
       </section>
     </> : <>
     <p>{unified ? center.catalogIntro : copy.intro}</p>
-    {canIntegrate && registry?.status !== 'ready' && <p role="status">{registry?.status === 'unsupported' ? copy.unsupported : copy.unavailable}</p>}
+    {canIntegrate && registry?.status !== 'ready' && <p role={unified ? 'status' : 'alert'}>
+      {registry?.status === 'unsupported' ? copy.unsupported : copy.unavailable}
+    </p>}
     {canSeeStorefronts && storefronts && storefronts.state !== 'ready' && <p role="status">{appearanceCopy[locale][storefronts.state]}</p>}
     {!delivery && <p role="status">{center.noSnapshot}</p>}
     {!unified && <>{catalogLinks}<p>{platformKnown ? <>Core HTTP API {platform.coreApi} · Connector API {platform.connectorApi}</> : copy.platformUnknown}</p></>}
@@ -265,7 +267,8 @@ export default async function IntegrationsPage({ params, searchParams }: {
       })}
       {matchingStorefronts.map(item => <StorefrontExtension key={item.id} item={item} locale={locale}
         href={appearanceHref} installed={platform.appearance} delivery={delivery} />)}
-    </div> : <p>{copy.noMatches}</p>}
+    </div> : (registry?.status === 'ready' || storefronts?.state === 'ready') &&
+      <p>{!unified && registry?.status === 'ready' && !registry.connectors.length ? copy.empty : copy.noMatches}</p>}
     </>}
   </main>;
 }
