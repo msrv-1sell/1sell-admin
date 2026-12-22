@@ -146,6 +146,7 @@ export default async function ShopPage({ params, searchParams }: {
   const settings = sale?.data?.settings;
   const canReadPaymentDiscrepancies = shop.role === 'owner' && allowed('billing.manage');
   const href = shopHref(tenant);
+  const extensionsHref = sellerLanguagePath(`${href}/integrations?center=1`, language);
   const owner = shop.role === 'owner';
   const selectedSetupStep = owner ? requestedSetupStep(query.step) : undefined;
   const setupStep = selectedSetupStep ?? nextSetupStep(facts, onPrem);
@@ -194,7 +195,8 @@ export default async function ShopPage({ params, searchParams }: {
         <nav className="shop-shortcuts" aria-label="Быстрые переходы">
           {owner && <a href="#first-steps" aria-label="Мастер запуска">Мастер</a>}
           {(allowed(integrationOperation) || allowed('appearance.read')) &&
-            <Link href={href + '/integrations?center=1'} aria-label="Центр расширений" prefetch={false}>Расширения</Link>}
+            <Link href={extensionsHref} aria-label={t('Центр расширений', 'Extension center')} prefetch={false}>
+              {t('Расширения', 'Extensions')}</Link>}
         </nav>
       </div>
       <nav className="shop-navigation" id="shop-navigation" aria-label="Разделы магазина">
@@ -211,7 +213,7 @@ export default async function ShopPage({ params, searchParams }: {
           <p>Управление</p>
           {owner && <a href="#first-steps">Мастер запуска</a>}
           {(allowed(integrationOperation) || allowed('appearance.read')) &&
-            <Link href={href + '/integrations?center=1'} prefetch={false}>Центр расширений</Link>}
+            <Link href={extensionsHref} prefetch={false}>{t('Центр расширений', 'Extension center')}</Link>}
           {sale && <a href="#sale">Доставка и условия продажи</a>}
           {(showManualSettings || allowed('integrations.manage')) && <a href="#payment-settings">Платёжное подключение</a>}
           {sync && <a href="#marketplace-imports">Синхронизации</a>}

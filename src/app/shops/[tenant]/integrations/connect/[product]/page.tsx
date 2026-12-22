@@ -28,6 +28,7 @@ export default async function ExtensionEnrollmentPage({ params, searchParams }: 
       <p>{result.shop.name}</p>
       {product === 'storefront.studio-pro' && <p>{copy.studio}</p>}
       <EnrollmentPanel key={`${tenant}/${product}/${locale}`} locale={locale}
+        storefront={product === 'storefront.studio-pro'}
         endpoint={`${base}/connect/${encodeURIComponent(product)}/request`} />
     </>}
   </main>;

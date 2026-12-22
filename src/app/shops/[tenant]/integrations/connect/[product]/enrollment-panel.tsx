@@ -8,9 +8,9 @@ import type { IntegrationLocale } from '../../../../../integrations/registry';
 
 type Attempt = EnrollmentState & { code?: string; codeDeadline?: string; awaitingConfirmation?: boolean };
 type Operation = 'start' | 'status' | 'confirm';
-type ErrorKind = 'unavailable' | 'signedOut' | 'denied' | 'rejected' | 'slow';
+type ErrorKind = 'unavailable' | 'signedOut' | 'denied' | 'rejected' | 'slow' | 'disabled';
 
-export function EnrollmentPanel({ endpoint, locale }: { endpoint: string; locale: IntegrationLocale }) {
+export function EnrollmentPanel({ endpoint, locale, storefront }: { endpoint: string; locale: IntegrationLocale; storefront: boolean }) {
   const copy = extensionEnrollmentCopy[locale];
   const current = useRef<Attempt | undefined>(undefined);
   const active = useRef<AbortController | undefined>(undefined);
@@ -43,6 +43,15 @@ export function EnrollmentPanel({ endpoint, locale }: { endpoint: string; locale
         signal: controller.signal, body: JSON.stringify(body) });
       if (controller.signal.aborted) return;
       if (!response.ok) {
+        if (response.status === 404) {
+          const error = await response.json().catch(() => undefined) as { reason?: unknown } | undefined;
+          if (controller.signal.aborted) return;
+          if (error?.reason === 'disabled') {
+            update();
+            setError('disabled');
+            return;
+          }
+        }
         if (response.status === 404 && operation === 'status' && !previous) return;
         if (previous && response.status === 410) {
           update({ assignment_id: previous.assignment_id, expires_at: previous.expires_at, status: 'expired', issuance_ready: false });
@@ -146,7 +155,7 @@ export function EnrollmentPanel({ endpoint, locale }: { endpoint: string; locale
 
   const deadlineFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });
   const code = attempt?.status === 'pending' ? attempt.code : undefined;
-  const canStart = error !== 'denied' && error !== 'signedOut' && (!attempt ||
+  const canStart = error !== 'denied' && error !== 'signedOut' && error !== 'disabled' && (!attempt ||
     attempt.status === 'expired' || attempt.status === 'revoked' || (!code && attempt.status === 'pending'));
   const showIntro = attempt?.status === 'pending' || (canStart && !attempt && !pending && !error);
   return <section className="extension-enrollment">
@@ -164,7 +173,7 @@ export function EnrollmentPanel({ endpoint, locale }: { endpoint: string; locale
     {attempt?.status === 'confirmed' && !pending && <>
       {attempt.expires_at && <p>{copy.subscriptionDeadline} <time dateTime={attempt.expires_at}>
         {deadlineFormat.format(new Date(attempt.expires_at))} UTC</time></p>}
-      <p>{copy.awaitingIssuance}</p>
+      <p>{storefront ? copy.awaitingIssuance : copy.marketplaceSetup}</p>
     </>}
     <div className="center-card-actions">
       {canStart && <button className="shop-primary" type="button" disabled={!!pending} onClick={() => void run('start')}>
@@ -172,7 +181,7 @@ export function EnrollmentPanel({ endpoint, locale }: { endpoint: string; locale
       {attempt?.status === 'pending' && <a className="shop-secondary" href={gitSellSubscriptions} target="_blank" rel="noopener noreferrer">{copy.subscriptions}</a>}
       {attempt?.awaitingConfirmation && (attempt.status === 'pending' || attempt.status === 'unavailable') && <button className="shop-primary" type="button" disabled={!!pending}
         onClick={() => void run('confirm')}>{copy.check}</button>}
-      {attempt && attempt.status !== 'pending' && <button className="shop-secondary" type="button" disabled={!!pending}
+      {(error === 'disabled' || attempt && attempt.status !== 'pending') && <button className="shop-secondary" type="button" disabled={!!pending}
         onClick={() => void run('status')}>{copy.refresh}</button>}
     </div>
   </section>;

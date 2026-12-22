@@ -44,6 +44,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ ten
     const response = await internalCoreResponse(`${internalEnrollmentPath(tenant)}/${operation}`, {
       token, method: 'POST', body: id ? { assignment_id: id, expected_product_id: product } : { product_id: product },
     });
+    if (response.status === 404) {
+      const body = await response.json().catch(() => undefined) as { error?: { code?: unknown } } | undefined;
+      if (body?.error?.code === 'extension_enrollment_disabled') {
+        return Response.json({ error: 404, reason: 'disabled' }, { status: 404, headers });
+      }
+    }
     if (!response.ok) throw new CoreError(response.status);
     const wire: unknown = await response.json();
     const result = operation === 'start' ? projectEnrollmentStart(wire) : projectEnrollmentState(wire, id);

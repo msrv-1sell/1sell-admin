@@ -18,6 +18,7 @@ import {
   matchingConnectors, storefrontDelivery, type Connector, type DeliverySnapshot, type IntegrationLocale, type IntegrationQuery,
 } from '../../../integrations/registry';
 import { requestedSetupStep } from '../../../shop-workspace-data';
+import { sellerLanguagePath } from '../../../seller-language';
 import { canSelectStorefront, isEnrollmentStudio, selectedStorefront, storefrontAvailability, storefrontCompatibility, type Storefront } from '../../../storefront-catalog';
 import { readStorefrontCatalog } from '../../../storefront-catalog-server';
 import { StorefrontThumbnail } from '../appearance/storefront-gallery';
@@ -152,7 +153,7 @@ export default async function IntegrationsPage({ params, searchParams }: {
     return { error: message };
   });
   if ('error' in session) return <main lang={locale}>
-    <nav><Link href="/">{copy.shops}</Link></nav>
+    <nav><Link href={sellerLanguagePath('/', locale)}>{copy.shops}</Link></nav>
     <h1>{unified ? center.title : copy.title}</h1>
     <p role="alert">{session.error}</p>
   </main>;
@@ -184,8 +185,8 @@ export default async function IntegrationsPage({ params, searchParams }: {
   const connectHref = (product: string) => isExtensionEnrollmentProduct(product) && canEnrollExtension(shop, product)
     ? `${route}/connect/${encodeURIComponent(product)}?lang=${locale}` : undefined;
   const navigation = <nav>
-    <Link href={href}>{copy.back}</Link>
-    {setup && <a href={`${href}?step=${setup}#first-steps`}>{center.setupBack}</a>}
+    <Link href={sellerLanguagePath(href, locale)}>{copy.back}</Link>
+    {setup && <a href={sellerLanguagePath(`${href}?step=${setup}#first-steps`, locale)}>{center.setupBack}</a>}
     {canSeeStorefronts && <Link href={appearanceHref} prefetch={false}>{copy.storefronts}</Link>}
     {!unified && <Link href={`${route}?${paramsFor}&center=1`}>{center.title}</Link>}
   </nav>;

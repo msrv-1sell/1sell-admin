@@ -57,7 +57,7 @@ const stub = createServer(async (req, res) => {
   const body = JSON.parse(Buffer.concat(chunks).toString());
   const operation = route.split('/').at(-1);
   calls.push({ tenant, session, operation, body });
-  if (!coreEnabled) return json(404);
+  if (!coreEnabled) return json(404, { error: { code: 'extension_enrollment_disabled', details: privateSentinel } });
   if (!isOwner) return json(403);
   if (operation === 'start') {
     if (failValidation) return json(503);
@@ -139,9 +139,21 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   assert.equal(calls.length, beforeOrigin);
   coreEnabled = false;
   await button('Получить одноразовый код').click();
-  await page.locator('main').getByRole('alert').getByText('Подключение сейчас недоступно.').waitFor();
+  await page.locator('main').getByRole('alert').getByText('Привязка подписок сейчас выключена.').waitFor();
   assert.equal(await codeField.count(), 0);
+  assert.equal(await button('Получить одноразовый код').count(), 0);
+  await open(route(ozonProduct, 'en'));
+  await page.locator('main').getByRole('alert').getByText('Subscription linking is currently disabled.').waitFor();
+  assert.equal(await button('Get a one-time code').count(), 0);
+  const disabled = await post({ operation: 'status' });
+  assert.deepEqual(await disabled.json(), { error: 404, reason: 'disabled' });
   coreEnabled = true;
+  await page.getByRole('link', { name: 'Back to extension center' }).click();
+  const backToShop = page.locator('nav a[href="/shops/a?lang=en"]');
+  await backToShop.click();
+  await page.waitForURL('**/shops/a?lang=en');
+  await page.getByRole('link', { name: 'My shops', exact: true }).waitFor();
+  await open(route(ozonProduct));
   const produced = page.waitForResponse(item => item.url() === request(ozonProduct) && item.ok());
   await button('Получить одноразовый код').click();
   const response = await produced;
@@ -191,7 +203,7 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   first.bought = true;
   await button('Проверить подключение').click();
   await status('Привязка подписки подтверждена.').waitFor();
-  await page.getByText('Для запуска расширения нужна отдельная проверка.').waitFor();
+  await page.getByText('Обмен с площадкой настраивается и запускается отдельно.').waitFor();
   assert.equal(await page.getByText(/^Получите код для этого магазина/).count(), 0);
   assert.equal(await subscriptions.count(), 0);
   assert.equal(await button('Получить одноразовый код').count(), 0);
