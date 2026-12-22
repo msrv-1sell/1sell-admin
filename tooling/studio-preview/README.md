@@ -1,0 +1,9 @@
+# Studio Pro seller preview
+
+The public dashboard uses a layout summary and has no dependency on the private Studio Pro package. Enable the seller page with server-side `STUDIO_PRO_UI_ENABLED=1`. Core needs `STUDIO_DESIGN_ENABLED=1` for authoring.
+
+The release job can replace `src/app/shops/[tenant]/appearance/studio-pro/studio-preview.tsx` with `studio-preview.tsx.in` in its **private, disposable build checkout** after installing the verified private `@1sell/studio-pro` package there. Pin the package to the validated storefront release. Compile and deploy the resulting private image through the authorised release process. The template is only a host adapter and contains no Studio Pro source, assets or credentials. Verify the default public build separately.
+
+The full preview invokes the package’s `StudioStorefront` in preview mode. It displays the selected shop’s verified product records and keeps browsing in memory. All cart methods throw. The adapter uses the package’s `sameStoreImage` for the logo and product images, matching the private storefront. Use the renderer release that supports `previewMediaOrigin`. The adapter passes the Core-provided origin for the current shop to the renderer in preview mode. The renderer resolves only validated media paths against it, so the seller and shop can use separate origins.
+
+The optional, server-side `STUDIO_PRO_LINKING_ENABLED=1` exposes the separate release-v1 linking flow. It also requires a configured release verifier in Core. `STUDIO_PRO_PURCHASE_ENABLED=1` and `STUDIO_PRO_RU_LISTING_URL` allow a purchase link only after the release operator verifies and approves the exact public GitSell.ru repository card. Keep those unset until the card and sales are approved. Disable the purchase flag when sales stop. Linking stays separately controlled for existing purchases.

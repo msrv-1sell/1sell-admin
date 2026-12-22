@@ -10,3 +10,27 @@ export function requireSellerJsonOrigin(request: Request) {
     throw new CoreError(403);
   }
 }
+
+export async function readSellerJson(request: Request) {
+  const maximum = 512;
+  if (Number(request.headers.get('content-length')) > maximum) throw new CoreError(413);
+  const reader = request.body?.getReader();
+  if (!reader) throw new CoreError(422);
+  try {
+    const bytes = new Uint8Array(maximum);
+    let length = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))) as unknown;
+      if (length + value.byteLength > maximum) throw new CoreError(413);
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+  } catch (error) {
+    if (error instanceof CoreError) throw error;
+    throw new CoreError(422);
+  } finally {
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}

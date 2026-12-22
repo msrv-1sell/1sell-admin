@@ -1,0 +1,82 @@
+.studio-pro { max-width: 67rem; line-height: 1.55; }
+.studio-pro > nav { justify-content: space-between; }
+.studio-admin-header { padding: clamp(1.25rem, 3vw, 2rem) 0 .25rem; }
+.studio-admin-header h1 { font-size: clamp(2.15rem, 6vw, 3.3rem); line-height: 1.05; letter-spacing: -.045em; margin: .25rem 0; }
+.studio-admin-header p { color: #43566f; max-width: 46rem; margin: .5rem 0 .85rem; overflow-wrap: anywhere; }
+.studio-admin-section { border-radius: .85rem; overflow-wrap: anywhere; }
+.studio-admin-section > h2 { margin-bottom: .35rem; font-size: clamp(1.2rem, 4vw, 1.55rem); letter-spacing: -.02em; }
+.studio-admin-section > p { margin: .45rem 0 .85rem; color: #40546b; }
+.studio-mini { border: 1px solid #d5dad6; border-radius: .7rem; overflow: hidden; color: #142821; background: #f9fbf7; }
+.studio-mini[data-preset="apparel"] { background: #f9f7f6; color: #39291e; }
+.studio-mini[data-preset="outdoor"] { background: #f5f8ee; }
+.studio-mini-brand { display: flex; align-items: center; gap: .55rem; padding: .62rem 1rem; font-weight: 720; border-bottom: 1px solid #d5dad6; }
+.studio-mini-brand img { width: 2rem; height: 2rem; object-fit: contain; }
+.studio-mini-hero {
+  border-inline-start: .33rem solid var(--studio-mini-accent);
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem;
+  padding: clamp(.85rem, 4vw, 2.4rem); align-items: center;
+  background: color-mix(in srgb, var(--studio-mini-accent) 9%, #f9fbf7);
+}
+.studio-mini-hero h3 { margin: 0; line-height: 1.04; font-size: clamp(1.55rem, 5vw, 3rem); letter-spacing: -.035em; }
+.studio-mini[data-typography="editorial"] .studio-mini-hero h3 { font-family: Georgia, serif; }
+.studio-mini-hero p { margin: .65rem 0 0; }
+.studio-mini-cover { width: 100%; max-height: 15rem; object-fit: cover; border-radius: .45rem; }
+.studio-mini-product { display: inline-block; font-weight: 650; margin-top: .5rem; }
+.studio-mini-items { padding: clamp(.8rem, 3vw, 1.45rem); }
+.studio-mini-items h4, .studio-mini-items p { margin: 0 0 .35rem; }
+.studio-mini-items ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .55rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.studio-mini[data-density="compact"] .studio-mini-items ul { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+.studio-mini-items li { border: 1px solid #d5dad6; border-radius: .4rem; padding: .55rem .7rem; background: #fff; }
+.studio-mini-collection, .studio-mini-banner { margin-top: 1rem; }
+.studio-mini-banner { padding: .65rem .8rem; background: #eef2ed; border-radius: .45rem; }
+.studio-admin-notice { background: #eef4fa; padding: .7rem .8rem; border-radius: .4rem; }
+.studio-prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; }
+.studio-prices article { border: 1px solid #cedae5; border-radius: .55rem; padding: .7rem .9rem; }
+.studio-prices h3 { font-size: 1.02rem; margin: 0 0 .2rem; }
+.studio-prices strong { font-size: 1.35rem; white-space: nowrap; }
+.studio-prices p { color: #40546b; margin: .35rem 0 0; }
+.studio-pro :is(.studio-admin-button, form button) {
+  display: inline-block; text-decoration: none; box-sizing: border-box; border: 1px solid #92a9c1;
+  background: #f7fafc; border-radius: .45rem; padding: .55rem .75rem; color: #203d60;
+  font: inherit; font-weight: 650; cursor: pointer;
+}
+.studio-pro .studio-admin-button:hover { background: #edf4fa; }
+.studio-pro :is(.studio-admin-primary, .studio-publishing form:has(input[name="draft_version"]):has(input[name="confirmed"]) button) {
+  color: #fff; background: #204e79; border-color: #204e79;
+}
+.studio-pro :is(.studio-admin-primary, .studio-publishing form:has(input[name="draft_version"]):has(input[name="confirmed"]) button):hover { background: #173a59; }
+.studio-pro .studio-admin-button:disabled { opacity: .6; cursor: default; }
+.studio-pro label { display: block; font-weight: 650; }
+.studio-pro textarea { font-family: inherit; min-height: 4rem; }
+.studio-pro textarea:is(#studio-task, #studio-json) { font-family: ui-monospace, monospace; font-size: .88rem; }
+.studio-pro fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; justify-items: start; gap: .45rem; }
+.studio-pro form { margin-top: .7rem; }
+.studio-pro form p { margin: 0; }
+.studio-pro [role="status"]:not(:empty) { margin-top: .5rem; }
+.studio-agent-task { display: grid; gap: .45rem; justify-items: start; margin-bottom: .85rem; }
+.studio-agent-task > div { width: 100%; }
+.studio-check { display: flex !important; align-items: start; gap: .5rem; }
+.studio-check input { flex: 0 0 auto; margin: .36rem 0 0; }
+.studio-diff, .studio-diff ul { margin: 0; }
+.studio-diff > div { padding: .55rem 0; border-top: 1px solid #dbe5ed; }
+.studio-diff dt { font-weight: 750; margin: 0 0 .2rem; }
+.studio-diff dd { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin: 0; }
+.studio-diff dd > div { display: grid; gap: .2rem; align-content: start; padding: .55rem; background: #f3f6fa; border-radius: .35rem; }
+.studio-diff ul { list-style: none; padding: 0; }
+.studio-pro summary { font-weight: 650; cursor: pointer; }
+@media (max-width: 23rem) {
+  .studio-pro > nav { gap: .4rem .8rem; }
+  .studio-diff dd { grid-template-columns: 1fr; }
+}
+.studio-mini-items li img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: .25rem; margin-bottom: .45rem; }
+.studio-suggestion-result { margin-top: 1rem; }
+.studio-license { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: .3rem .85rem; }
+.studio-license dt { font-weight: 650; }
+.studio-license dd { margin: 0; }
+.studio-license .studio-license-perpetual { grid-column: 1 / -1; }
+.studio-mini-label { padding: .32rem 1rem; background: #e7efeb; font-size: .85rem; font-weight: 650; }
+.studio-link-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.studio-pro [data-studio-full-preview] .studio-hero-visual { inline-size: 100%; max-inline-size: 100%; }
+.studio-pro [data-studio-full-preview] { container-type: inline-size; }
+.studio-pro [data-studio-full-preview] .studio-hero-copy h1 { font-size: clamp(2.4rem, 7.1cqi, 7rem); }

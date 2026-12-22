@@ -1,0 +1,67 @@
+'use client';
+
+import { useMemo, useState, type FormEvent, type MouseEvent } from 'react';
+import { sameStoreImage, StudioStorefront, type StudioAdapter, type StudioRoute } from '@1sell/studio-pro';
+import '@1sell/studio-pro/styles.css';
+import { StudioSummaryPreview, type StudioPreviewProps } from './studio-preview-summary';
+
+export type { StudioBrand } from './studio-preview-summary';
+
+const denyCart = async (): Promise<never> => { throw new Error('Cart unavailable in seller preview'); };
+
+export function StudioPreview(props: StudioPreviewProps) {
+  const { brand, design, locale, mediaOrigin, products } = props;
+  const [language, setLanguage] = useState(locale);
+  const [route, setRoute] = useState<StudioRoute>({ view: 'home' });
+  const trustedOrigin = mediaOrigin?.startsWith('https://') ? mediaOrigin : undefined;
+  const adapter: StudioAdapter = useMemo(() => {
+    const catalog = (products ?? []).map(item => {
+      const src = trustedOrigin ? sameStoreImage(item.primary_image_url, trustedOrigin) : null;
+      return { id: item.id, title: item.title, image: src ? { src } : null };
+    });
+    return {
+      async catalog(query) {
+        const match = query.trim().toLocaleLowerCase();
+        return match ? catalog.filter(item => item.title.toLocaleLowerCase().includes(match)) : catalog;
+      },
+      async product(id) {
+        const product = catalog.find(item => item.id === id);
+        return product ? { ...product, images: product.image ? [product.image] : [], offers: [] } : null;
+      },
+      cart: { read: denyCart, add: denyCart, setQuantity: denyCart },
+    };
+  }, [products, trustedOrigin]);
+
+  function navigate(event: MouseEvent<HTMLDivElement>) {
+    if (!(event.target instanceof Element)) return;
+    const anchor = event.target.closest('a');
+    if (!anchor) return;
+    const href = anchor.getAttribute('href') ?? '';
+    if (href.startsWith('#')) return;
+    event.preventDefault();
+    if (href.startsWith('/#')) {
+      document.getElementById(href.slice(2))?.scrollIntoView();
+    } else if (href === '/') {
+      setRoute({ view: 'home' });
+    } else if (href === '/catalog') {
+      setRoute({ view: 'catalog' });
+    } else if (href.startsWith('/product/')) {
+      const item = products?.find(row => href === '/product/' + encodeURIComponent(row.id));
+      if (item) setRoute({ view: 'product', id: item.id });
+    }
+  }
+
+  function search(event: FormEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (!(event.target instanceof HTMLFormElement) || event.target.getAttribute('action') !== '/catalog') return;
+    const query = new FormData(event.target).get('q');
+    if (typeof query === 'string') setRoute({ view: 'catalog', query: query.slice(0, 120) });
+  }
+
+  if (!design || !products?.length) return <StudioSummaryPreview {...props} />;
+  const logo = trustedOrigin ? sameStoreImage(brand.logo, trustedOrigin) : null;
+  return <div onClickCapture={navigate} onSubmitCapture={search} data-studio-full-preview>
+    <StudioStorefront brand={brand.name} logo={logo ? { src: logo } : null} design={design} adapter={adapter} route={route} language={language}
+      onLanguageChange={setLanguage} mode="preview" previewMediaOrigin={trustedOrigin} />
+  </div>;
+}

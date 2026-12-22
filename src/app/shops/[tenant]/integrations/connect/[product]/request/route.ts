@@ -2,33 +2,9 @@ import { CoreError, internalCoreResponse } from '../../../../../../core';
 import { isExtensionEnrollmentProduct, projectEnrollmentStart, projectEnrollmentState,
   readEnrollmentRequest } from '../../../../../../integrations/extension-enrollment';
 import { enrollmentSession, extensionEnrollmentEnabled, internalEnrollmentPath } from '../../../../../../integrations/extension-enrollment-server';
-import { requireSellerJsonOrigin } from '../../../../../../integrations/seller-json-origin';
+import { readSellerJson, requireSellerJsonOrigin } from '../../../../../../integrations/seller-json-origin';
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
-
-async function readJson(request: Request) {
-  const maximum = 512;
-  if (Number(request.headers.get('content-length')) > maximum) throw new CoreError(413);
-  const reader = request.body?.getReader();
-  if (!reader) throw new CoreError(422);
-  try {
-    const bytes = new Uint8Array(maximum);
-    let length = 0;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))) as unknown;
-      if (length + value.byteLength > maximum) throw new CoreError(413);
-      bytes.set(value, length);
-      length += value.byteLength;
-    }
-  } catch (error) {
-    if (error instanceof CoreError) throw error;
-    throw new CoreError(422);
-  } finally {
-    void reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
 
 export async function POST(request: Request, { params }: { params: Promise<{ tenant: string; product: string }> }) {
   try {
@@ -37,7 +13,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ten
     if (!isExtensionEnrollmentProduct(product)) throw new CoreError(404);
     requireSellerJsonOrigin(request);
     const { token } = await enrollmentSession(tenant, product);
-    const change = readEnrollmentRequest(await readJson(request));
+    const change = readEnrollmentRequest(await readSellerJson(request));
     if (!change) throw new CoreError(422);
     const { operation } = change;
     const id = operation === 'start' ? undefined : change.assignmentId;

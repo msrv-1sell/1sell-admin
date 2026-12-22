@@ -20,6 +20,7 @@ import {
 import { requestedSetupStep } from '../../../shop-workspace-data';
 import { sellerLanguagePath } from '../../../seller-language';
 import { canSelectStorefront, isEnrollmentStudio, selectedStorefront, storefrontAvailability, storefrontCompatibility, type Storefront } from '../../../storefront-catalog';
+import { studioProEnabled } from '../../../studio-pro-server';
 import { readStorefrontCatalog } from '../../../storefront-catalog-server';
 import { StorefrontThumbnail } from '../appearance/storefront-gallery';
 
@@ -101,8 +102,8 @@ function ConnectorCard({ connector, locale, compatibility, manageHref, connectHr
   </article>;
 }
 
-function StorefrontExtension({ item, locale, installed, href, delivery, connectHref }: {
-  item: Storefront; locale: IntegrationLocale; installed?: string; href: string; delivery?: DeliverySnapshot; connectHref?: string;
+function StorefrontExtension({ item, locale, installed, href, studioHref, delivery, connectHref }: {
+  item: Storefront; locale: IntegrationLocale; installed?: string; href: string; studioHref?: string; delivery?: DeliverySnapshot; connectHref?: string;
 }) {
   const center = extensionCenterCopy[locale];
   const copy = appearanceCopy[locale];
@@ -119,7 +120,7 @@ function StorefrontExtension({ item, locale, installed, href, delivery, connectH
     </dl>
     <p>{copy.availability[availability]}</p>
     <div className="center-card-actions">
-      <Link href={href + '#storefront-' + item.id} prefetch={false}>
+      <Link href={studioHref ?? href + '#storefront-' + item.id} prefetch={false}>
         {canSelectStorefront(item, installed) ? center.viewStorefront : center.previewStorefront}
       </Link>
       {connectHref && <Link href={connectHref} prefetch={false}>{extensionEnrollmentCopy[locale].title}</Link>}
@@ -285,6 +286,8 @@ export default async function IntegrationsPage({ params, searchParams }: {
       })}
       {matchingStorefronts.map(item => <StorefrontExtension key={item.id} item={item} locale={locale}
         href={appearanceHref} installed={platform.appearance} delivery={delivery}
+        studioHref={item.id === 'studio-pro' && shop.role === 'owner' && studioProEnabled()
+          ? sellerLanguagePath(href + '/appearance/studio-pro', locale) : undefined}
         connectHref={isEnrollmentStudio(item) ? connectHref('storefront.studio-pro') : undefined} />)}
     </div> : (registry?.status === 'ready' || storefronts?.state === 'ready') &&
       <p>{!unified && registry?.status === 'ready' && !registry.connectors.length ? copy.empty : copy.noMatches}</p>}

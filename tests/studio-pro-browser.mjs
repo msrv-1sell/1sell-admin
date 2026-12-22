@@ -1,0 +1,355 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { withLocalBrowser } from './local-browser.mjs';
+import { reverseKeys, studioDesign } from './studio-pro-fixture.mjs';
+
+const profile = process.argv[2] ?? 'saas';
+const visualDir = process.argv[3];
+assert.ok(['saas', 'off', 'on-prem', 'private'].includes(profile));
+process.env.INTEGRATION_ACCESS_MODE = profile === 'on-prem' ? 'on-prem' : 'saas';
+process.env.STUDIO_PRO_UI_ENABLED = profile === 'off' ? '0' : '1';
+process.env.STUDIO_PRO_LINKING_ENABLED = profile === 'on-prem' ? '1' : '0';
+process.env.STUDIO_PRO_PURCHASE_ENABLED = '1';
+process.env.STUDIO_PRO_RU_LISTING_URL = 'https://gitsell.ru.evil.invalid/not-approved';
+const products = {
+  a: [{ id: 'mug-a', title: 'Чашка из синтетического каталога', extra: 'private-test-field' },
+    { id: 'plate-a', title: 'Тарелка из синтетического каталога' }],
+  b: [{ id: 'mug-b', title: 'Товар другого магазина' }],
+};
+let draft = null;
+let published = null;
+let prior = null;
+let coreMode = 'normal';
+let ownerCanWrite = true;
+let providerCalls = 0;
+let licenseStatus = 'unavailable';
+let registration;
+let mediaOrigin = null;
+const deadline = offset => new Date(Date.now() + offset).toISOString();
+const license = () => licenseStatus === 'unavailable' ? null : {
+  status: licenseStatus, kind: licenseStatus === 'display_grace' ? 'term' : 'perpetual',
+  display_allowed: licenseStatus !== 'revoked', publish_allowed: licenseStatus === 'confirmed',
+  access_ends_at: licenseStatus === 'display_grace' ? deadline(-1000) : null,
+  display_until: licenseStatus === 'display_grace' ? deadline(120000) : null,
+  updates_until: deadline(-1000), confirmation_expires_at: licenseStatus === 'revoked' ? null : deadline(60000),
+  version: '1.0.0',
+};
+const calls = [];
+const permissions = () => ['appearance.read', 'catalog.read', ...(ownerCanWrite ? ['appearance.write', 'appearance.publish'] : [])];
+const shops = { a: 'Мастерская А', b: 'Мастерская Б' };
+const fixtureState = () => ({ draft_version: draft?.version ?? null, draft: draft?.design ?? null,
+  published_version: published?.version ?? null, published: published?.design ?? null,
+  history: [published, prior].filter(Boolean).map(({ version }) => ({ version, published_at: '2026-12-22T00:00:00Z' })),
+  can_publish: ownerCanWrite && licenseStatus !== 'display_grace' && licenseStatus !== 'revoked' &&
+    (profile !== 'on-prem' || licenseStatus === 'confirmed'),
+  can_restore_standard: Boolean(published), can_attach_license: profile === 'on-prem', license: license() });
+const allProducts = design => new Set([design.hero.product_id, ...design.catalog.featured_product_ids,
+  ...design.collections.flatMap(group => group.product_ids)]);
+const suggested = { ...studioDesign, hero: { ...studioDesign.hero,
+  title: { ru: 'Сделано вручную для вашего дома', en: 'Made by hand for your home' } } };
+
+const stub = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://fixture.invalid');
+  const json = (status, data = {}) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(reverseKeys(data)));
+  };
+  const path = /^(\/internal\/v1|\/api\/v1)\/seller\/shops\/(a|b)(\/.*)$/.exec(url.pathname);
+  if (!path) return json(404);
+  const [, prefix, tenant, route] = path;
+  const session = req.headers.authorization;
+  const staff = session === 'Bearer staff-a';
+  const owner = session === 'Bearer owner';
+  if (!owner && (!staff || tenant !== 'a')) return json(403);
+  if (route === '/access') {
+    const operation = url.searchParams.get('operation');
+    if (operation && !permissions().includes(operation)) return json(403);
+    return json(200, { tenant_id: tenant, name: shops[tenant], role: staff ? 'staff' : 'owner', operations: permissions() });
+  }
+  if (route === '/appearance') return json(200, { ...fixtureState(), published: null, draft: mediaOrigin ? {
+    brand: shops[tenant], logo_url: '/media/owner-logo.png',
+  } : null, media_origin: mediaOrigin });
+  if (route === '/appearance/storefronts') return json(200, { schema_version: 1, items: [] });
+  if (route === '/catalog') return json(200, products[tenant]);
+  if (prefix !== '/internal/v1' || !route.startsWith('/studio-design')) return json(404);
+  const op = route.slice('/studio-design'.length);
+  let body;
+  if (req.method !== 'GET') {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+  }
+  calls.push({ tenant, op, body, method: req.method });
+  if (coreMode === 'old') return json(404);
+  if (staff) return json(403);
+  if (op === '/products') return json(200, { products: products[tenant] });
+  if (op === '') return json(200, tenant === 'a' ? fixtureState() :
+    { draft: null, draft_version: null, published: null, published_version: null, history: [], can_publish: false });
+  if (op === '/preview' && !body) return tenant === 'a' ? json(200, { design: studioDesign, products: products.a }) : json(404);
+  if (op === '/preview') {
+    const ids = allProducts(body.design);
+    const matches = products[tenant].filter(item => ids.has(item.id));
+    return ids.size === matches.length ? json(200, { design: body.design, products: matches }) : json(422);
+  }
+  if (tenant !== 'a') return json(403);
+  if (op === '/validate') return body.draft_version === draft?.version && draft ?
+    json(200, { valid: true, draft_version: draft.version }) : json(409);
+  if (!ownerCanWrite) return json(403);
+  if (op === '/license/start') {
+    registration = { assignment_id: crypto.randomUUID(), code: '1sell-onprem-release-v1:' + 'b'.repeat(64), expires_at: deadline(14 * 60_000) };
+    return json(201, registration);
+  }
+  if (op === '/license/confirm') {
+    if (body.assignment_id !== registration?.assignment_id) return json(404);
+    if (licenseStatus !== 'confirmed') return json(409);
+    return json(200, fixtureState());
+  }
+  if (op === '/suggest') {
+    if (coreMode === 'unavailable-model') return json(403);
+    if (body.expected_draft_version !== (draft?.version ?? null)) return json(409);
+    providerCalls++;
+    return json(200, { design: suggested, key: 'must-not-reach-browser' });
+  }
+  if (op === '/draft') {
+    if (body.expected_draft_version !== (draft?.version ?? null)) return json(409);
+    if ([...allProducts(body.design)].some(id => !products.a.some(item => item.id === id))) return json(422);
+    draft = { version: crypto.randomUUID(), design: body.design };
+    return json(200, fixtureState());
+  }
+  if (body.expected_published_version !== (published?.version ?? null)) return json(409);
+  if (body.confirmed !== true) return json(422);
+  if (coreMode === 'expired' && (op === '/publish' || body.target_version)) {
+    return json(422, { detail: { code: 'appearance_storefront_unavailable' } });
+  }
+  if (op === '/publish') {
+    if (body.draft_version !== draft?.version || !draft) return json(409);
+    prior = published;
+    published = { version: crypto.randomUUID(), design: draft.design };
+    return json(200, fixtureState());
+  }
+  if (op === '/restore') {
+    const selected = [prior, published].find(item => item?.version === body.target_version);
+    if (!selected && body.target_version !== null) return json(404);
+    prior = published;
+    published = { version: crypto.randomUUID(), design: selected?.design ?? null };
+    return json(200, fixtureState());
+  }
+  return json(404);
+});
+
+await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
+  page.setDefaultTimeout(30_000);
+  const root = '/shops/a/appearance/studio-pro';
+  const button = name => page.getByRole('button', { name, exact: true });
+  const open = path => visit(path, { waitUntil: 'domcontentloaded' });
+  const errors = [];
+  const external = [];
+  page.on('pageerror', err => { errors.push(err.message); console.error('Chromium page error', err.message); });
+  page.on('request', request => { if (!request.url().startsWith('http://127.0.0.1:')) external.push(request.url()); });
+  const capture = async name => {
+    const overflow = await page.evaluate(() => {
+      if (document.documentElement.scrollWidth <= innerWidth) return [];
+      return [...document.querySelectorAll('main *')].filter(node => node.getBoundingClientRect().right > innerWidth + 1)
+        .slice(0, 10).map(node => [node.nodeName, typeof node.className === 'string' ? node.className : '']);
+    });
+    assert.deepEqual(overflow, [], 'horizontal overflow at ' + name);
+    if (visualDir) await page.screenshot({ path: join(visualDir, name + '.png'), style: 'nextjs-portal { display: none; }' });
+  };
+
+  assert.equal((await open(root)).status(), 404);
+  await signIn('owner');
+  if (profile === 'private') {
+    mediaOrigin = 'https://studio-media.fixture.invalid'; // The fixture route below replaces this distinct origin.
+    products.a[0].primary_image_url = '/media/owner-product.png';
+    await page.route(mediaOrigin + '/media/owner-*.png', route => route.fulfill({ contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIZ8AAAAASUVORK5CYII=', 'base64') }));
+    await open(root + '?lang=en');
+  } else {
+    await open('/shops/a/appearance?lang=en');
+  }
+  if (profile === 'off') {
+    assert.equal(await page.getByRole('link', { name: 'Preview with shop data' }).count(), 0);
+    assert.equal((await open(root)).status(), 404);
+    assert.equal(calls.length, 0);
+    console.log('Studio flag off: no link or endpoint requests');
+    return;
+  }
+  if (profile !== 'private') await page.getByRole('link', { name: 'Preview with shop data' }).click();
+  await page.getByRole('heading', { name: 'Studio Pro', exact: true }).waitFor();
+  await page.getByText('Ceramics for everyday living', { exact: true }).waitFor();
+  if (profile === 'private') {
+    const preview = page.locator('[data-studio-full-preview]').first();
+    await preview.locator('.studio-product-card').first().waitFor();
+    for (const [selector, name] of [['.studio-brand img', 'owner-logo'], ['.studio-hero-image img', 'owner-product']]) {
+      const photo = preview.locator(selector).first();
+      assert.equal(await photo.getAttribute('src'), mediaOrigin + '/media/' + name + '.png');
+      await page.waitForFunction(({ selector }) => {
+        const image = document.querySelector(selector);
+        return image?.complete && image.naturalWidth > 0;
+      }, { selector });
+    }
+    assert.equal(await preview.locator('.studio-cart-toggle').count(), 0);
+    assert.equal(await preview.locator('a[href="/checkout"]').count(), 0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await preview.scrollIntoViewIfNeeded();
+    await capture('private-en-preview-1440');
+    await preview.locator('a[href="/product/mug-a"]').first().click();
+    assert.ok(new URL(page.url()).pathname.endsWith('/studio-pro'));
+    await preview.locator('.studio-back').waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await preview.locator('.studio-back').click();
+    await preview.locator('.studio-product-card').first().waitFor();
+    await preview.locator('button.studio-language').click();
+    await preview.locator('button.studio-search-toggle[aria-label="Поиск"]').waitFor();
+    await open(root + '?lang=ru');
+    await preview.locator('.studio-product-card').first().waitFor();
+    await preview.scrollIntoViewIfNeeded();
+    await capture('private-ru-preview-390');
+    assert.deepEqual(errors, []);
+    assert.ok(external.every(url => [mediaOrigin + '/media/owner-logo.png', mediaOrigin + '/media/owner-product.png'].includes(url)));
+    assert.ok(calls.every(call => !['/suggest','/draft','/publish','/restore'].includes(call.op)));
+    console.log('Private Studio renderer: actual package, real fixture catalog, in-preview navigation, no cart or checkout');
+    return;
+  }
+  await page.getByText('Чашка из синтетического каталога', { exact: true }).first().waitFor();
+  assert.equal(await page.locator('a[href*="gitsell.ru"]').count(), 0);
+  assert.equal(await page.getByText('private-test-field').count(), 0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture('en-preview-1440');
+  await page.getByRole('heading', { name: 'Terms and prices in Russia' }).scrollIntoViewIfNeeded();
+  await page.getByText('6,990 ₽', { exact: true }).waitFor();
+  await capture('en-terms-1440');
+  if (profile === 'on-prem') {
+    await page.getByText('For a self-hosted shop', { exact: false }).waitFor();
+    await button('Get a one-time code').click();
+    const code = page.getByLabel('Linking code', { exact: true });
+    assert.match(await code.inputValue(), /^1sell-onprem-release-v1:[a-f0-9]{64}$/);
+    assert.ok(!page.url().includes('release-v1'));
+    const subscriptions = page.getByRole('link', { name: 'My subscriptions on GitSell.ru' });
+    assert.equal(await subscriptions.getAttribute('href'), 'https://gitsell.ru/account?tab=subscriptions');
+    assert.equal(await subscriptions.getAttribute('target'), '_blank');
+    await page.getByLabel('I confirm linking this purchase to this shop').check();
+    await button('Check and confirm').click();
+    await page.getByText('The link has yet to be verified.', { exact: false }).waitFor();
+    licenseStatus = 'confirmed';
+    await page.getByLabel('I confirm linking this purchase to this shop').check();
+    await button('Check and confirm').click();
+    await page.getByText('Perpetual use of the purchased version', { exact: true }).waitFor();
+    await page.getByText('The update period has ended.', { exact: false }).waitFor();
+    assert.equal(await code.count(), 0);
+    licenseStatus = 'display_grace';
+    await open(root + '?lang=en');
+    await page.getByText('Display grace period for the already published storefront', { exact: true }).waitFor();
+    await page.getByText('Grace period ends', { exact: true }).waitFor();
+    assert.equal(await button('Get a one-time code').count(), 0);
+    licenseStatus = 'revoked';
+    await open(root + '?lang=en');
+    await page.getByText('The refund ended display rights for this version.', { exact: true }).waitFor();
+    assert.equal(await button('Publish draft').count(), 0);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+    console.log('On-prem Studio linking: separate release code, pending and confirmed, update expiry, grace and refund');
+    return;
+  }
+  await page.getByRole('link', { name: 'Русский', exact: true }).click();
+  await page.getByRole('heading', { name: 'Студия Про' }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture('ru-preview-390');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await capture('ru-preview-320');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(calls.some(call => call.op === '/products'));
+  assert.equal(await page.locator('#studio-goal').count(), 1);
+  await page.locator('#studio-goal').fill('Suggest a suitable heading');
+
+  await button('Подготовить и скопировать задание').click();
+  const task = JSON.parse(await page.locator('#studio-task').inputValue());
+  assert.equal(task.output_schema, 'studio-design-v1');
+  assert.deepEqual(task.products.map(item => item.id), ['mug-a', 'plate-a']);
+  assert.ok(task.products.every(item => Object.keys(item).length === 2));
+  assert.equal(providerCalls, 0);
+
+  const ai = page.getByRole('region', { name: 'Предложить изменения с ИИ' });
+  await ai.getByLabel('Что изменить').fill('Измените заголовок вручную');
+  await ai.getByRole('button', { name: 'Предложить изменения с ИИ' }).click();
+  assert.equal(providerCalls, 0);
+  await ai.getByRole('checkbox').check();
+  await ai.getByRole('button', { name: 'Предложить изменения с ИИ' }).click();
+  await ai.getByRole('heading', { name: 'Предпросмотр предложения ИИ' }).waitFor();
+  assert.equal(providerCalls, 1);
+  assert.equal(draft, null);
+  assert.equal(published, null);
+  assert.equal(await page.getByText('must-not-reach-browser').count(), 0);
+  await ai.getByRole('heading', { name: 'Предпросмотр предложения ИИ' }).scrollIntoViewIfNeeded();
+  await capture('ru-ai-candidate-390');
+  await ai.getByRole('button', { name: 'Сохранить результат в черновик' }).click();
+  await button('Проверить черновик').waitFor();
+  assert.deepEqual(draft.design, suggested);
+  assert.equal(published, null);
+
+  await open(root + '?lang=en');
+  await button('Validate draft').click();
+  await page.getByText('Draft passed validation.', { exact: true }).waitFor();
+  await button('Publish draft').click();
+  assert.equal(published, null);
+  await page.getByLabel('I confirm publishing this draft for customers').check();
+  coreMode = 'expired';
+  await button('Publish draft').click();
+  await page.getByText('Publishing rights for this version are unavailable.', { exact: false }).waitFor();
+  assert.equal(published, null);
+  coreMode = 'normal';
+  await page.getByLabel('I confirm publishing this draft for customers').check();
+  await button('Publish draft').click();
+  await page.getByText('Appearance published.', { exact: true }).waitFor();
+  assert.deepEqual(published.design, suggested);
+
+  await page.getByLabel('Version to restore').selectOption('default');
+  await page.getByLabel('I confirm restoring this version for customers').check();
+  await button('Restore a previous appearance').click();
+  await page.getByText('Previous appearance restored.', { exact: true }).waitFor();
+  assert.equal(published.design, null);
+
+  await open(root + '?lang=en');
+  const otherDesign = { ...studioDesign, hero: { ...studioDesign.hero, product_id: 'mug-b' } };
+  await page.getByLabel('Design JSON').fill(JSON.stringify(otherDesign));
+  await button('Save result as a draft').click();
+  await page.getByText('Check the design schema, JSON size, and product IDs for this shop.', { exact: true }).waitFor();
+  assert.deepEqual(draft.design, suggested);
+  await page.getByLabel('Design JSON').fill(JSON.stringify(studioDesign));
+  draft.version = crypto.randomUUID();
+  await button('Save result as a draft').click();
+  await page.getByText('Refresh the page and review the draft again.', { exact: false }).waitFor();
+
+  await open(root + '?lang=en');
+  ownerCanWrite = false;
+  await page.getByLabel('Design JSON').fill(JSON.stringify(studioDesign));
+  await button('Save result as a draft').click();
+  await page.getByText('This action is currently unavailable for this shop.', { exact: true }).waitFor();
+  ownerCanWrite = true;
+
+  coreMode = 'unavailable-model';
+  await open(root + '?lang=en');
+  const aiEnglish = page.getByRole('region', { name: 'Suggest changes with AI' });
+  await aiEnglish.getByLabel('Requested changes', { exact: true }).fill('Change accent colour');
+  await aiEnglish.getByRole('checkbox').check();
+  await aiEnglish.getByRole('button', { name: 'Suggest changes with AI' }).click();
+  await aiEnglish.getByText('AI did not return a usable suggestion.', { exact: false }).waitFor();
+  assert.equal(providerCalls, 1);
+  await open(root + '?lang=en');
+  await open('/shops/b/appearance/studio-pro?lang=en');
+  await page.getByText('Товар другого магазина', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Чашка из синтетического каталога', { exact: true }).count(), 0);
+  await signIn('staff-a');
+  assert.equal((await open(root)).status(), 404);
+  assert.equal((await open('/shops/b/appearance/studio-pro')).status(), 404);
+  await signIn('owner');
+  coreMode = 'old';
+  await open(root + '?lang=en');
+  await page.getByText('Saving drafts is currently unavailable.', { exact: true }).waitFor();
+  assert.equal(await button('Publish draft').count(), 0);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(external, []);
+  assert.ok(calls.every(call => !JSON.stringify(call).includes('private-test-field')));
+  console.log('Studio Chromium: owner, second shop, staff, schema/JSONB, preview, agent, suggestion, stale revision, publish/restore, old Core');
+});

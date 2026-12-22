@@ -15,6 +15,8 @@ import {
 } from '../../../storefront-catalog';
 import { readStorefrontCatalog } from '../../../storefront-catalog-server';
 import { requestedSetupStep } from '../../../shop-workspace-data';
+import { studioProCopy } from '../../../studio-pro-copy';
+import { studioProEnabled } from '../../../studio-pro-server';
 import { AppearanceWorkspace } from './workspace';
 
 export default async function AppearancePage({ params, searchParams }: {
@@ -74,6 +76,11 @@ export default async function AppearancePage({ params, searchParams }: {
       </Link>
     </nav>
     <header className="appearance-page-header"><h1>{copy.title}</h1><p>{name}</p></header>
+    {owner && studioProEnabled() && <section>
+      <h2>{studioProCopy[locale].title}</h2>
+      <p>{studioProCopy[locale].intro}</p>
+      <Link href={href + '/appearance/studio-pro?lang=' + locale} prefetch={false}>{studioProCopy[locale].preview}</Link>
+    </section>}
     {onPrem && <ExtensionCatalogLinks locale={locale} />}
     <AppearanceWorkspace key={tenant + '/' + locale} state={state} catalog={catalog} tenant={tenant}
       locale={locale} shopName={name} canWrite={canWrite} canSuggest={canSuggest} onPrem={onPrem}
