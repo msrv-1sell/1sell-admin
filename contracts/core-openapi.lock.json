@@ -1,7 +1,7 @@
 {
-  "version": "0.1.45",
+  "version": "0.1.46",
   "sha256": {
-    "http/core.openapi.yaml": "1260debd544affd4c56e571538ce48d3fe10bfe6bafb282b6f12c704794f1584",
+    "http/core.openapi.yaml": "b99b759267ca7bc8d3a5966fd246ee12cfa52108473f46c5e5098a92130e9815",
     "schemas/dto/ai-pack-invoice.yaml": "98d5657de75ebf22ff7cf2b11441eefc0e68b290d3601b093f4aab814543e365",
     "schemas/dto/appearance.yaml": "c044b42946f1493f301a0867ad6d0301039af2ff846f5a2bb149415a9ba9486d",
     "schemas/dto/attribute_definition.yaml": "4ce7b08b73d416447cb171d0913a7e2c43d72f88ff24a029fe7dab86efda96a7",

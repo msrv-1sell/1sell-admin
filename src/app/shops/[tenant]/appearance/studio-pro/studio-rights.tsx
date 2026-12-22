@@ -36,8 +36,13 @@ export function StudioRights({ locale, license, observedAt, onPrem }: {
       {(status === 'confirmed' || status === 'publish_only') && license.kind === 'perpetual' && <dd className="studio-license-perpetual">{copy.perpetual}</dd>}
       {(status === 'confirmed' || status === 'publish_only') && license.access_ends_at && <><dt>{copy.showUntil}</dt>
         <dd><time dateTime={license.access_ends_at}>{date.format(new Date(license.access_ends_at))} UTC</time></dd></>}
-      {status === 'display_grace' && license.display_until && <><dt>{copy.graceUntil}</dt>
-        <dd><time dateTime={license.display_until}>{date.format(new Date(license.display_until))} UTC</time></dd></>}
+      {license.kind === 'term' && license.display_until && license.access_ends_at &&
+        Date.parse(license.display_until) > Date.parse(license.access_ends_at) &&
+        (status === 'confirmed' || status === 'publish_only' || status === 'display_grace') && <>
+          <dt>{copy.graceUntil}</dt><dd><time dateTime={license.display_until}>
+            {date.format(new Date(license.display_until))} UTC
+          </time></dd>
+        </>}
       {updates && (status === 'confirmed' || status === 'publish_only' || status === 'display_grace') && <>
         <dt>{copy.updatesUntil}</dt>
         <dd><time dateTime={updates}>{date.format(new Date(updates))} UTC</time>{Date.parse(updates) <= now && <> · {copy.updatesEnded}</>}</dd>

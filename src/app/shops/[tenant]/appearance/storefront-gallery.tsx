@@ -9,6 +9,9 @@ import {
   canSelectStorefront, isEnrollmentStudio, selectedStorefront, storefrontAvailability, storefrontCompatibility, storefrontDistributions, storefrontKinds,
   type AppearanceLocale, type Storefront, type StorefrontCatalog,
 } from '../../../storefront-catalog';
+import { exactStorefront, storefrontRef, type StorefrontPolicy } from '../../../storefront-policies';
+import { storefrontReviewCopy } from '../../../storefront-review-copy';
+import { StorefrontConsequences } from './storefront-review';
 import { AppearancePreview } from './preview';
 
 export function StorefrontThumbnail({ item, locale }: { item: Storefront; locale: AppearanceLocale }) {
@@ -28,9 +31,9 @@ export function StorefrontThumbnail({ item, locale }: { item: Storefront; locale
   </div>;
 }
 
-function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, countryNames, connectHref }: {
+function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, countryNames, connectHref, studioEditor }: {
   item: Storefront; locale: AppearanceLocale; tags: string[]; onPreview: () => void; installedAppearance?: string;
-  countryNames: ReadonlyMap<string, string>; connectHref?: string;
+  countryNames: ReadonlyMap<string, string>; connectHref?: string; studioEditor?: boolean;
 }) {
   const copy = appearanceCopy[locale];
   const language = new Intl.DisplayNames(locale, { type: 'language' });
@@ -42,7 +45,7 @@ function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, co
       <p className="storefront-card-kind">{copy.kinds[item.kind]} · {copy.distributions[item.distribution]}</p>
       <h3 id={'storefront-' + item.id}>{item.name[locale]}</h3>
       {tags.length > 0 && <ul className="storefront-card-tags">{tags.map(tag => <li key={tag}>{tag}</li>)}</ul>}
-      {availability !== 'licensed' && <p>{item.description[locale]}</p>}
+      {!studioEditor && availability !== 'licensed' && <p>{item.description[locale]}</p>}
       <dl>
         <dt>{copy.publisher}</dt><dd>{item.publisher}</dd>
         <dt>{copy.version}</dt><dd>{item.version}</dd>
@@ -51,7 +54,7 @@ function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, co
         <dt>{copy.countries}</dt><dd>{item.countries.length ? item.countries.map(code => countryNames.get(code) ?? code).join(', ') : copy.global}</dd>
         <dt>{copy.languages}</dt><dd>{item.languages.map(code => language.of(code) ?? code).join(', ') || '—'}</dd>
       </dl>
-      <p className="storefront-card-availability" data-availability={availability}>{copy.availability[availability]}</p>
+      <p className="storefront-card-availability" data-availability={availability}>{studioEditor ? storefrontReviewCopy[locale].studioCatalog : copy.availability[availability]}</p>
       <button type="button" className="appearance-button" aria-label={`${copy.preview} · ${item.name[locale]}`} onClick={onPreview}>
         {copy.preview}
       </button>
@@ -64,11 +67,11 @@ function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, co
 }
 
 export function StorefrontGallery({ catalog, locale, shopName, settings, saved, published, isDraft, canWrite,
-    mediaOrigin, onChoose, installedAppearance, countries, studioEnrollmentHref }: {
+    mediaOrigin, onChoose, installedAppearance, countries, studioEnrollmentHref, studioEditorHref, policies }: {
   catalog: StorefrontCatalog; locale: AppearanceLocale; shopName: string; settings: Appearance; saved: Appearance;
   published: Appearance | null; isDraft: boolean; canWrite: boolean; mediaOrigin: string | null;
   onChoose: (item: Storefront) => void; installedAppearance?: string; countries: ReturnType<typeof countryOptions>;
-  studioEnrollmentHref?: string;
+  studioEnrollmentHref?: string; studioEditorHref?: string; policies: StorefrontPolicy[] | null;
 }) {
   const copy = appearanceCopy[locale];
   const items = catalog.state === 'ready' ? catalog.items : [];
@@ -119,7 +122,7 @@ export function StorefrontGallery({ catalog, locale, shopName, settings, saved, 
         </div>
         {filtered.length === 0 ? <p role="status">{copy.noMatches}</p> : <div className="storefront-cards">
           {filtered.map(item => <StorefrontCard key={item.id} item={item} locale={locale} installedAppearance={installedAppearance}
-            countryNames={countryNames} connectHref={isEnrollmentStudio(item) ? studioEnrollmentHref : undefined} tags={[
+            countryNames={countryNames} studioEditor={item.id === 'studio-pro' && !!studioEditorHref} connectHref={isEnrollmentStudio(item) ? studioEnrollmentHref : undefined} tags={[
             ...(savedCard === item ? [copy.current] : []),
             ...(publishedCard === item ? [copy.published] : []),
             ...(candidate === item && item !== savedCard && item !== publishedCard ? [copy.selected] : []),
@@ -135,11 +138,15 @@ export function StorefrontGallery({ catalog, locale, shopName, settings, saved, 
         <button type="button" className="appearance-button" onClick={() => dialog.current?.close()}>{copy.close}</button>
       </div>
       {preview && <div>
-        <p>{copy.availability[storefrontAvailability(preview, installedAppearance)]}</p>
+        {preview.id === 'studio-pro' && studioEditorHref ? <p>{storefrontReviewCopy[locale].studioCatalog}{' '}
+          <a href={studioEditorHref}>{storefrontReviewCopy[locale].studioEditor}</a></p> :
+          <p>{copy.availability[storefrontAvailability(preview, installedAppearance)]}</p>}
         {preview.preset ? <AppearancePreview key={preview.id} settings={{ ...settings, theme: preview.preset.theme, accent: preview.preset.accent }}
           shopName={shopName} mediaOrigin={mediaOrigin} locale={locale} layout={preview.preset.layout} /> : <p>{copy.standalonePreview}</p>}
-        {preview.distribution === 'commercial' && preview.kind === 'template' && <p>{copy.commercialFallback}</p>}
-        {canWrite && canSelectStorefront(preview, installedAppearance) &&
+        {preview.distribution === 'commercial' && preview.kind === 'template' && !(preview.id === 'studio-pro' && studioEditorHref) && <p>{copy.commercialFallback}</p>}
+        <StorefrontConsequences locale={locale} policies={policies} names={items}
+          from={storefrontRef(settings)} to={exactStorefront(preview.id, preview.version)} operation="choose" />
+        {canWrite && !(preview.id === 'studio-pro' && studioEditorHref) && canSelectStorefront(preview, installedAppearance) &&
           <button type="button" className="appearance-button appearance-primary" onClick={() => {
             dialog.current?.close();
             onChoose(preview);

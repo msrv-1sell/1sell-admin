@@ -17,6 +17,10 @@ import { StudioSuggestion } from './studio-suggestion';
 import { StudioRights } from './studio-rights';
 import { StudioLink } from './studio-link';
 import { StudioDraftForm } from './studio-draft-form';
+import { AppearanceCopyButton, PolicyFacts, PublicationReview } from '../storefront-review';
+import { exactStorefront, storefrontRef } from '../../../../storefront-policies';
+import { storefrontReviewCopy } from '../../../../storefront-review-copy';
+import { previousStorefront, publishedStorefront, readStorefrontPolicies, storefrontReview } from '../../../../storefront-review-server';
 import './studio.css';
 
 function Terms({ locale, purchase }: { locale: SellerLanguage; purchase?: string }) {
@@ -47,18 +51,20 @@ export default async function StudioProPage({ params, searchParams }: {
   const [{ tenant }, query] = await Promise.all([params, searchParams]);
   const locale = sellerLanguage(query.lang);
   const copy = studioProCopy[locale];
+  const reviewCopy = storefrontReviewCopy[locale];
   const previous = sellerLanguagePath(shopHref(tenant) + '/appearance', locale);
   const toggle = locale === 'ru' ? 'en' : 'ru';
   const session = await studioOwner(tenant, 'appearance.read').catch(() => undefined);
   if (!session) notFound();
 
   const { access, token } = session;
-  const [workspace, appearance, sampleProducts] = await Promise.all([
+  const [workspace, appearance, sampleProducts, policies] = await Promise.all([
     readStudioWorkspace(tenant, token),
     core<AppearanceEditor>(shopApi(tenant) + '/appearance', { token }).catch(() => undefined),
     studioRequest(tenant, token, '/products?limit=12').then(data => studioProducts(studioRecord(data)?.products))
       .catch(() => access.operations.includes('catalog.read') ?
         core<unknown>(shopApi(tenant) + '/catalog?limit=12&offset=0', { token }).then(data => studioProducts(data)).catch(() => null) : null),
+    readStorefrontPolicies(shopApi(tenant), token),
   ]);
   if (workspace.denied) notFound();
   const { state } = workspace;
@@ -75,9 +81,27 @@ export default async function StudioProPage({ params, searchParams }: {
   const publishedVersion = state?.published_version ?? '';
   const canWrite = Boolean(state && access.operations.includes('appearance.write'));
   const publishPermission = access.operations.includes('appearance.publish');
-  const canPublish = state?.can_publish === true && publishPermission;
-  const canRestoreStandard = state?.can_restore_standard === true && publishPermission;
+  const revisionsMatch = !!state && !!appearance && state.published_version === appearance.published_version;
+  const canPublish = revisionsMatch && state?.can_publish === true && publishPermission;
+  const canRestoreStandard = revisionsMatch && state?.can_restore_standard === true && publishPermission;
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+
+  const studioRef = exactStorefront('studio-pro', state?.license?.version);
+  const studioOverview = studioRef.kind === 'unknown' && appearance?.published?.storefront_id === 'studio-pro'
+    ? storefrontRef(appearance.published) : studioRef;
+  const review = (operation: 'studio-publish' | 'studio-restore', target: string | null) => storefrontReview(
+    tenant, operation, policies, publishedStorefront(appearance),
+    operation === 'studio-publish' ? studioRef : previousStorefront(appearance, target),
+    state?.draft_version ?? null, state?.published_version ?? null, target,
+  );
+  const restoreChoices = [
+    ...(canRestoreStandard ? [{ value: 'default', label: reviewCopy.standard, review: review('studio-restore', null),
+      operation: 'reset' as const }] : []),
+    ...(canPublish && state ? state.history.filter(item => item.version !== publishedVersion).map(item => ({
+      value: item.version, label: date.format(new Date(item.published_at)) + ' UTC · ' + item.version.slice(0, 8),
+      review: review('studio-restore', item.version), operation: 'restore' as const,
+    })) : []),
+  ];
 
   return <main className="appearance-page studio-pro" lang={locale}>
     <nav>
@@ -98,19 +122,29 @@ export default async function StudioProPage({ params, searchParams }: {
     <StudioRights key={tenant + '/' + (state?.license?.confirmation_expires_at ?? '')} locale={locale}
       license={state?.license ?? null} observedAt={Date.now()} onPrem={isOnPremInstallation()} />
     <Terms locale={locale} purchase={state?.can_attach_license ? configuredStudioPurchaseUrl() : undefined} />
+    <section className="studio-admin-section storefront-policy-overview">
+      <h2>{reviewCopy.title}</h2>
+      <PolicyFacts locale={locale} policies={policies} storefront={studioOverview} />
+      <p>{reviewCopy.studio}</p>
+      <p>{reviewCopy.copyScope}</p>
+      <div className="storefront-copy-actions">
+        {state?.published && <AppearanceCopyButton settings={state.published} label={reviewCopy.downloadPublished} name="studio-published.json" />}
+        {state?.draft && <AppearanceCopyButton settings={state.draft} label={reviewCopy.downloadDraft} name="studio-draft.json" />}
+      </div>
+    </section>
     {state?.can_attach_license && publishPermission && studioLinkingEnabled() && !state.can_publish &&
       state.license?.status !== 'display_grace' && state.license?.status !== 'cached_display' &&
       <StudioLink key={tenant + '/' + locale} tenant={tenant} locale={locale} onPrem={isOnPremInstallation()} />}
-    {canWrite && <StudioSuggestion key={tenant + '/' + draftVersion + '/' + publishedVersion + '/' + locale}
+    {canWrite && <StudioSuggestion key={tenant + '/' + draftVersion + '/' + publishedVersion}
       tenant={tenant} locale={locale} brand={brand} mediaOrigin={appearance?.media_origin ?? null}
       revision={draftVersion} published={state?.published ?? null} />}
     <section className="studio-admin-section" aria-labelledby="studio-ai">
       <h2 id="studio-ai">{copy.agent}</h2>
       <p>{copy.agentHint}</p>
       <p>{copy.noAgentRun}</p>
-      <StudioTask key={'task/' + tenant + '/' + draftVersion + '/' + locale} locale={locale}
+      <StudioTask key={'task/' + tenant + '/' + draftVersion} locale={locale}
         revision={state?.draft_version ?? null} design={design} products={taskProducts} />
-      {canWrite ? <StudioDraftForm key={'draft/' + tenant + '/' + locale}
+      {canWrite ? <StudioDraftForm key={'draft/' + tenant}
         tenant={tenant} locale={locale} revision={draftVersion} /> : <p>{copy.editingUnavailable}</p>}
     </section>
     <StudioComparison draft={state?.draft ?? null} published={state?.published ?? null} locale={locale} />
@@ -118,27 +152,17 @@ export default async function StudioProPage({ params, searchParams }: {
       <ActionForm action={changeStudioDesign.bind(null, tenant, 'validate', locale)} submit={copy.validate}>
         <input type="hidden" name="draft_version" value={draftVersion} />
       </ActionForm>
-      {canPublish && <ActionForm action={changeStudioDesign.bind(null, tenant, 'publish', locale)} submit={copy.publish}>
-        <input type="hidden" name="draft_version" value={draftVersion} />
-        <input type="hidden" name="published_version" value={publishedVersion} />
-        <label className="studio-check" key={draftVersion + ':' + publishedVersion}>
-          <input type="checkbox" name="confirmed" required />{copy.confirmPublish}
-        </label>
-      </ActionForm>}
+      {canPublish && <PublicationReview locale={locale} policies={policies}
+        choices={[{ value: 'publish', label: copy.publish, review: review('studio-publish', null), operation: 'publish' }]}
+        action={changeStudioDesign.bind(null, tenant, 'publish', locale)} submit={copy.publish} confirm={copy.confirmPublish}
+        draftVersion={state.draft_version} publishedVersion={state.published_version} />}
     </section>}
-    {state && (canPublish || canRestoreStandard) && publishedVersion && <section className="studio-admin-section studio-publishing" aria-labelledby="studio-restore">
-      <h2 id="studio-restore">{copy.restore}</h2>
-      <ActionForm action={changeStudioDesign.bind(null, tenant, 'restore', locale)} submit={copy.restore}>
-        <input type="hidden" name="published_version" value={publishedVersion} />
-        <label htmlFor="studio-target">{copy.target}</label>
-        <select id="studio-target" name="target_version" defaultValue="" required key={'target/' + publishedVersion}>
-          <option value="" disabled>{copy.chooseVersion}</option>
-          {canRestoreStandard && <option value="default">{locale === 'en' ? 'Standard storefront' : 'Базовая витрина'}</option>}
-          {canPublish && state.history.filter(item => item.version !== publishedVersion).map(item =>
-            <option key={item.version} value={item.version}>{date.format(new Date(item.published_at))} UTC · {item.version.slice(0, 8)}</option>)}
-        </select>
-        <label className="studio-check" key={'confirm/' + publishedVersion}><input type="checkbox" name="confirmed" required />{copy.confirmRestore}</label>
-      </ActionForm>
-    </section>}
+    {state && publishedVersion && restoreChoices.length > 0 &&
+      <section className="studio-admin-section studio-publishing" aria-labelledby="studio-restore">
+        <h2 id="studio-restore">{copy.restore}</h2>
+        <PublicationReview locale={locale} policies={policies} choices={restoreChoices} chooseLabel={copy.target}
+          placeholder={copy.chooseVersion} action={changeStudioDesign.bind(null, tenant, 'restore', locale)}
+          submit={copy.restore} confirm={copy.confirmRestore} publishedVersion={state.published_version} />
+      </section>}
   </main>;
 }

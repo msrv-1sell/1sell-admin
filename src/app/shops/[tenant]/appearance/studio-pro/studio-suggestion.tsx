@@ -6,6 +6,7 @@ import type { SellerLanguage } from '../../../../seller-language';
 import type { StudioDesign } from '../../../../studio-design';
 import { changeStudioDesign, suggestStudioDesign } from '../../../../studio-pro-actions';
 import { studioProCopy } from '../../../../studio-pro-copy';
+import { storefrontReviewCopy } from '../../../../storefront-review-copy';
 import { StudioComparison } from './studio-comparison';
 import { StudioPreview, type StudioBrand } from './studio-preview';
 
@@ -33,9 +34,11 @@ export function StudioSuggestion({ tenant, locale, revision, brand, published, m
       <h3>{copy.suggestion}</h3>
       <StudioPreview locale={locale} brand={brand} design={result.candidate} products={result.products ?? null} mediaOrigin={mediaOrigin} />
       <StudioComparison draft={result.candidate} published={published} locale={locale} headingId="studio-suggestion-comparison" />
-      <ActionForm action={changeStudioDesign.bind(null, tenant, 'draft', locale)} submit={copy.agentResult}>
+      <ActionForm key={JSON.stringify(result.candidate)} action={changeStudioDesign.bind(null, tenant, 'draft', locale)} submit={copy.agentResult}>
         <input type="hidden" name="draft_version" value={revision} />
         <input type="hidden" name="design" value={JSON.stringify(result.candidate)} />
+        {revision && <label className="studio-check"><input type="checkbox" name="replace_draft" required />
+          {storefrontReviewCopy[locale].replaceStudio}</label>}
       </ActionForm>
     </div>}
   </section>;

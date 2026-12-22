@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createElement, useState } from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -102,6 +103,10 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     './core': core, './seller-legal-config': legalConfig, './seller-onboarding-legal-data': legalData,
   });
   const installationMode = await load('../src/app/installation-mode.ts', {});
+  const storefrontPolicies = await load('../src/app/storefront-policies.ts', {});
+  const storefrontReview = await load('../src/app/storefront-review-server.ts', {
+    './core': core, './storefront-policies': storefrontPolicies, 'node:crypto': { createHash },
+  });
   const actions = await load('../src/app/actions.ts', {
     './seller-language': language,
     './core': core,
@@ -112,6 +117,8 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     './appearance-data': await load('../src/app/appearance-data.ts', {}),
     './appearance-copy': await load('../src/app/appearance-copy.ts', {}),
     './storefront-catalog': await load('../src/app/storefront-catalog.ts', {}),
+    './storefront-policies': storefrontPolicies,
+    './storefront-review-server': storefrontReview,
     './hosting-data': await load('../src/app/hosting-data.ts', {}),
     './sync-detail-data': syncDetailData,
     './seller-onboarding-legal': legal,
@@ -675,7 +682,14 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     const base = `${prefix}/a/appearance`;
     const fields = { theme: 'soft', accent: '#112233', brand: 'Brand', headline: 'Headline', description: 'Description',
       logo_url: '/media/a/logo.webp', cover_url: '/media/a/cover.webp', navigation_catalog: 'Browse' };
+    const from = storefrontPolicies.exactStorefront('studio-pro', '1.0.0');
+    const standard = storefrontPolicies.standardStorefront;
+    const draft = { ...fields, storefront_id: 'studio-pro', storefront_version: '1.0.0' };
+    const policy = { schema_version: 1, items: [] };
+    const state = { draft, draft_version: null, published: null, published_version: null, history: [] };
     reply = path => {
+      if (path === base) return Response.json(state);
+      if (path === base + '/storefront-policies') return Response.json(policy);
       if (path === base + '/draft') return Response.json({});
       if (path === base + '/publish') return Response.json({ error: { code: 'appearance_storefront_unavailable',
         message: 'raw private details' } }, { status: 422 });
@@ -686,12 +700,18 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
       /choose an available template/);
     assert.equal(calls.length, before);
     assert.deepEqual(await actions.changeAppearance('a', 'draft', 'en', {},
-      form({ ...fields, storefront_id: '', storefront_version: '' })), { message: 'Draft saved.' });
+      form({ ...fields, storefront_id: '', storefront_version: '', confirmed: 'on', storefront_review:
+        storefrontReview.storefrontReview('a', 'draft', [], from, standard, null, null).token })), { message: 'Draft saved.' });
     const { navigation_catalog, ...preserved } = fields;
     assert.deepEqual(JSON.parse(calls.at(-1)[2]), { expected_draft_version: null, settings: {
       ...preserved, storefront_id: null, storefront_version: null, navigation: [{ target: 'catalog', label: navigation_catalog }],
     } });
-    assert.deepEqual(await actions.changeAppearance('a', 'publish', 'en', {}, form({ confirmed: 'on' })),
+    const publishBefore = calls.filter(([, path]) => path === base + '/publish').length;
+    assert.match((await actions.changeAppearance('a', 'publish', 'en', {}, form({ confirmed: 'on' }))).message,
+      /appearance version has changed/);
+    assert.equal(calls.filter(([, path]) => path === base + '/publish').length, publishBefore);
+    assert.deepEqual(await actions.changeAppearance('a', 'publish', 'en', {}, form({ confirmed: 'on', storefront_review:
+      storefrontReview.storefrontReview('a', 'publish', [], standard, from, null, null, null).token })),
       { message: 'The saved template version is unavailable. Choose another template to continue.' });
   });
 

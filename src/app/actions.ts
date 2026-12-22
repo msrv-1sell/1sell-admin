@@ -10,10 +10,12 @@ import { revalidatePath } from 'next/cache';
 import { CATALOG_UPLOAD_LIMITS } from './catalog-media';
 import { agentBlocks, canManageSyncRetries, isAgentReadBlock, type AgentReport } from './agent-panel-data';
 import { appearanceCopy, appearanceError } from './appearance-copy';
-import { navigationTargets, type NavigationTarget } from './appearance-data';
+import { navigationTargets, type AppearanceEditor, type NavigationTarget } from './appearance-data';
 import { isAiPackOffer, positiveDecimal, type AiPackInvoice, type AiPackOffer } from './hosting-data';
 import { isOnPremInstallation } from './installation-mode';
 import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
+import { storefrontRef, storefrontRefKey } from './storefront-policies';
+import { previousStorefront, publishedStorefront, readStorefrontPolicies, requireStorefrontReview, storefrontReview } from './storefront-review-server';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
 import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, loginExistingSeller, requestExistingSellerLoginCode, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
 import { checkLegalOnboarding, readSellerRestriction, sellerLegalPolicy } from './seller-onboarding-legal';
@@ -138,6 +140,16 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
       const selection = id === '' && version === ''
         ? { storefront_id: null, storefront_version: null } : storefrontSelection(id, version);
       if ((id !== null || version !== null) && !selection) throw new CoreError(400);
+      if (selection) {
+        const state = await core<AppearanceEditor>(base, { token });
+        const from = storefrontRef(state.draft ?? state.published);
+        const to = storefrontRef(selection);
+        if (storefrontRefKey(from) !== storefrontRefKey(to)) {
+          const policies = await readStorefrontPolicies(shop, token);
+          requireStorefrontReview(data, storefrontReview(tenant, 'draft', policies, from, to,
+            state.draft_version, state.published_version));
+        }
+      }
       const navigation = (Object.keys(navigationTargets) as NavigationTarget[]).flatMap(target => {
         const label = optional(`navigation_${target}`, 32);
         return label ? [{ target, label }] : [];
@@ -167,11 +179,20 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
         body: { expected_draft_version: draftVersion, text: field(data, 'description_for_ai', 240) } });
       message = copy.suggested;
     } else {
-      if (!data.has('confirmed')) throw new CoreError(400);
+      const [state, policies] = await Promise.all([
+        core<AppearanceEditor>(base, { token }), readStorefrontPolicies(shop, token),
+      ]);
+      if (state.published_version !== publishedVersion ||
+          (operation === 'publish' && (state.draft_version !== draftVersion || !state.draft))) throw new CoreError(409);
+      const target = operation === 'restore' && data.get('target_version') !== 'default' ? field(data, 'target_version', 36) : null;
+      if (target && !state.history.some(item => item.version === target)) throw new CoreError(409);
+      const from = publishedStorefront(state);
+      const to = operation === 'publish' ? storefrontRef(state.draft) : previousStorefront(state, target);
+      requireStorefrontReview(data, storefrontReview(tenant, operation, policies, from, to,
+        state.draft_version, state.published_version, target));
       const body = operation === 'publish'
         ? { draft_version: draftVersion, expected_published_version: publishedVersion, confirmed: true }
-        : { target_version: data.get('target_version') === 'default' ? null : field(data, 'target_version', 36),
-          expected_published_version: publishedVersion, confirmed: true };
+        : { target_version: target, expected_published_version: publishedVersion, confirmed: true };
       response = await coreResponse(`${base}/${operation}`, { method: 'POST', token, body });
       message = operation === 'publish' ? copy.applied : copy.restored;
     }

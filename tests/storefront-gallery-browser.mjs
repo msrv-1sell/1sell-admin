@@ -26,6 +26,18 @@ const onPrem = process.env.INTEGRATION_ACCESS_MODE === 'on-prem';
 let licensed = false;
 let installedStudio = studio;
 let reportVersions = true;
+let policyMode = 'ready';
+let policyRevision = 'A';
+let publicationCalls = 0;
+const textPair = (ru, en) => ({ ru, en });
+const policy = (id, version, overrides = {}) => ({ id, version, saas: true, self_hosted: true, ai_ready: false,
+  verified: id === 'starter-basic', storage: 'core_only',
+  additional_data: textPair('Тестовые настройки', 'Fixture settings'),
+  on_switch: textPair('Порядок смены ' + policyRevision, 'Switch policy ' + policyRevision),
+  on_expiry: textPair('Срок закончился', 'Fixture expiry'),
+  retention: textPair('Оператор, 21 день', 'Hosting operator, 21 days'),
+  export_instructions: textPair('Скачайте файл у оператора', 'Download from the operator'), ...overrides });
+
 const seed = {
   theme: 'classic', accent: '#2667bb', brand: 'Лавка Чайка', headline: 'Посуда ручной работы', description: 'Коллекция для дома',
   logo_url: '/media/a/logo.png', cover_url: '/media/a/cover.png', navigation: [{ target: 'catalog', label: 'Вся посуда' }],
@@ -67,7 +79,21 @@ const stub = createServer(async (req, res) => {
       .map(card => onPrem && card === studio ? { ...installedStudio, selectable: licensed && tenant === 'a' } : card);
     return send(200, { schema_version: 1, items });
   }
-  const state = () => ({ ...shop, history: shop.history.map(({ version }) => ({ version, published_at: '2026-12-14T05:30:00Z' })),
+  if (path === '/appearance/storefront-policies') {
+    if (policyMode === 'error') return send(503, {});
+    if (policyMode === 'old') return send(404, {});
+    return send(200, { schema_version: 1, items: [
+      policy(starter.id, starter.version), policy(atelier.id, atelier.version),
+      policy(studio.id, '1.0.0', { additional_data: textPair('Старая версия', 'Old Studio version') }),
+      policy(studio.id, '1.1.0', { additional_data: textPair('Новая версия', 'Exact new Studio version') }),
+      policy('independent-demo', '1.0.0', { storage: 'external', saas: false }),
+    ] });
+  }
+  const state = () => ({ ...shop, history: shop.history.map(({ version, settings }) => ({ version,
+    published_at: '2026-12-14T05:30:00Z', ...(policyMode === 'old' ? {} : {
+      storefront_id: settings.storefront_id ?? null, storefront_version: settings.storefront_version ?? null,
+    }),
+  })),
     media_origin: 'http://127.0.0.1:' + stub.address().port });
   if (path === '/appearance') return send(200, state());
   if (!owner || req.method === 'GET') return send(403, {});
@@ -97,6 +123,7 @@ const stub = createServer(async (req, res) => {
     return send(200, state());
   }
   if (path === '/appearance/publish' || path === '/appearance/restore') {
+    publicationCalls++;
     if (body.expected_published_version !== shop.published_version || !body.confirmed) return send(409, {});
     if (path.endsWith('/publish') && body.draft_version !== shop.draft_version) return send(409, {});
     if (path.endsWith('/publish') && shop.draft?.storefront_id === studio.id && (!licensed || tenant !== 'a')) {
@@ -112,6 +139,7 @@ const stub = createServer(async (req, res) => {
 });
 
 await withLocalBrowser(stub, async ({ page, open, signIn }) => {
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const cover = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="340"><rect width="600" height="340" fill="#e1cfb8"/><circle cx="300" cy="170" r="95" fill="#a66446"/></svg>';
@@ -123,6 +151,8 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   const visible = locator => locator.waitFor({ state: 'visible' });
   const text = value => page.getByText(value, { exact: true });
   const dialog = page.getByRole('dialog');
+  const review = submit => button('Review consequences · ' + submit).click();
+  const confirmDraft = () => label('I reviewed the consequences for the selected storefront').check();
   const withoutOverflow = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const intactTerms = async term => {
     const terms = page.locator('.storefront-card dt').filter({ hasText: new RegExp('^' + term + '$') });
@@ -138,7 +168,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
       style: 'nextjs-portal { display: none; }' });
   };
   await signIn('owner-a');
-  for (const [width, height] of [[1200, 900], [390, 844]]) {
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await open(path);
     await visible(page.getByRole('heading', { name: 'Каталог витрин' }));
@@ -165,9 +195,9 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await visible(page.getByRole('heading', { name: 'Storefront catalog' }));
   await intactTerms('Compatibility');
   await capture('gallery-en-390');
-  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await withoutOverflow();
-  await capture('gallery-en-1200');
+  await capture('gallery-en-1440');
   await page.setViewportSize({ width: 320, height: 800 });
   await intactTerms('Compatibility');
   await withoutOverflow();
@@ -197,11 +227,17 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await button('Close preview').click();
   await button('Preview · Independent Demo').click();
   await visible(dialog.getByText(/Standalone apps cannot be previewed/));
+  await visible(dialog.getByText('External storage', { exact: true }));
+  await visible(dialog.getByText('Hosting operator, 21 days', { exact: true }));
   assert.equal(await button('Choose for draft').count(), 0);
   await button('Close preview').click();
 
   const headline = label('Homepage headline');
   await headline.fill('Новая коллекция');
+  await page.getByRole('link', { name: 'Interface language · Русский' }).click();
+  await page.getByRole('heading', { name: 'Каталог витрин' }).waitFor();
+  await page.getByRole('link', { name: 'Язык интерфейса · English' }).click();
+  assert.equal(await headline.inputValue(), 'Новая коллекция');
   await button('Preview · Atelier Paper').click();
   await visible(dialog.getByText('Новая коллекция', { exact: true }));
   await button('Choose for draft').click();
@@ -212,6 +248,22 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(await label('Accent color').inputValue(), '#9a3412');
   await label('Theme').selectOption('classic');
   await label('Accent color').fill('#224466');
+  await button('Save draft').click();
+  assert.equal(saves, 0);
+  const reviewCheck = label('I reviewed the consequences for the selected storefront');
+  await reviewCheck.check();
+  await label('Shop name').fill(seed.brand + ' ');
+  assert.ok(!(await reviewCheck.isChecked()));
+  await label('Shop name').fill(seed.brand);
+  await reviewCheck.check();
+  await label('Accent color').fill('#335577');
+  assert.ok(!(await reviewCheck.isChecked()));
+  await label('Accent color').fill('#224466');
+  await reviewCheck.check();
+  await label('Remove logo').check();
+  assert.ok(!(await reviewCheck.isChecked()));
+  await label('Remove logo').uncheck();
+  await confirmDraft();
   await button('Save draft').click();
   await visible(text('Draft saved.'));
   assert.equal(shops.a.draft.storefront_id, atelier.id);
@@ -231,13 +283,37 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await visible(text('Draft saved.'));
   assert.equal(shops.a.draft.accent, '#335577');
   assert.equal(shops.a.draft.theme, 'classic');
+  await review('Publish draft');
+  await visible(text('Declared by the publisher'));
+  await button('Cancel').click();
+  assert.equal(publicationCalls, 0);
+  await review('Publish draft');
   await label('I reviewed this version in the preview').check();
+  policyRevision = 'B';
+  await button('Publish draft').click();
+  await visible(text(/appearance version has changed/));
+  assert.equal(publicationCalls, 0);
+  await open(path + '?lang=en');
+  await review('Publish draft');
+  await visible(text('Switch policy B'));
+  await label('I reviewed this version in the preview').check();
+  await capture('policy-publish-en-390', false);
   await button('Publish draft').click();
   await visible(text('Appearance published.'));
   assert.equal(shops.a.published.storefront_id, atelier.id);
   assert.equal(shops.b.published, null);
-  await text('Restore appearance').first().click();
   await label('Version to restore').selectOption(baseline);
+  await review('Restore appearance');
+  await label('Replace the current storefront appearance').check();
+  await label('Version to restore').selectOption('default');
+  assert.equal(await label('Replace the current storefront appearance').count(), 0);
+  await review('Restore appearance');
+  await visible(text(/current logo, navigation, copy and colours will disappear/));
+  assert.ok(!(await label('Replace the current storefront appearance').isChecked()));
+  await button('Cancel').click();
+  assert.equal(publicationCalls, 1);
+  await label('Version to restore').selectOption(baseline);
+  await review('Restore appearance');
   await label('Replace the current storefront appearance').check();
   await button('Restore appearance').click();
   await visible(text('Appearance restored.'));
@@ -250,6 +326,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(await page.getByRole('group', { name: 'Storefront preview' }).getAttribute('data-layout'), 'standard');
   await button('Preview · Starter Basic').click();
   await button('Choose for draft').click();
+  await confirmDraft();
   await button('Save draft').click();
   await visible(text('Draft saved.'));
   assert.equal(shops.a.draft.storefront_id, starter.id);
@@ -276,8 +353,12 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     await visible(dialog.getByText('Access confirmed for this shop'));
     await button('Choose for draft').click();
     await label('Accent color').fill('#457789');
+    await confirmDraft();
     await button('Save draft').click();
     await visible(text('Draft saved.'));
+    await review('Publish draft');
+    await visible(text('Exact new Studio version'));
+    assert.equal(await text('Old Studio version').count(), 0);
     await label('I reviewed this version in the preview').check();
     await button('Publish draft').click();
     await visible(text('Appearance published.'));
@@ -314,6 +395,8 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     assert.equal(await page.getByRole('group', { name: 'Storefront preview' }).getAttribute('data-layout'), 'standard');
     assert.ok(await button('Save draft').isDisabled());
     await button('Use standard layout').click();
+    await button('Use standard layout').click();
+    await confirmDraft();
     await button('Save draft').click();
     await visible(text('Draft saved.'));
     assert.equal(shops.a.draft.storefront_id, null);
@@ -353,6 +436,12 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await button('Preview · Starter Basic').click();
   await visible(button('Choose for draft'));
   await button('Close preview').click();
+  policyMode = 'error';
+  await open('/shops/b/appearance?lang=en');
+  await button('Preview · Starter Basic').click();
+  await visible(text(/storefront policy is currently unavailable/));
+  await button('Close preview').click();
+  policyMode = 'old';
   catalogMode = 'old';
   await open('/shops/b/appearance?lang=en');
   await label('Shop name').fill('Legacy shop');

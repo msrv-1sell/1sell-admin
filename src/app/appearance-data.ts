@@ -27,6 +27,14 @@ export type AppearanceEditor = {
   draft: Appearance | null;
   published_version: string | null;
   published: Appearance | null;
-  history: { version: string; published_at: string }[];
+  history: { version: string; published_at: string; storefront_id?: string | null; storefront_version?: string | null }[];
   media_origin: string | null;
 };
+
+export function appearanceBackup(settings: Appearance): Appearance {
+  const mediaReference = (value: string | null) => value && /^\/media\/[a-zA-Z0-9._/%-]+$/.test(value) ? value : null;
+  return { theme: settings.theme, accent: settings.accent, brand: settings.brand, headline: settings.headline,
+    description: settings.description, logo_url: mediaReference(settings.logo_url), cover_url: mediaReference(settings.cover_url),
+    navigation: settings.navigation.map(({ target, label }) => ({ target, label })),
+    storefront_id: settings.storefront_id, storefront_version: settings.storefront_version };
+}

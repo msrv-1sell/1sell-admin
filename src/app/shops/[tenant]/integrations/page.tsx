@@ -20,6 +20,7 @@ import {
 import { requestedSetupStep } from '../../../shop-workspace-data';
 import { sellerLanguagePath } from '../../../seller-language';
 import { canSelectStorefront, isEnrollmentStudio, selectedStorefront, storefrontAvailability, storefrontCompatibility, type Storefront } from '../../../storefront-catalog';
+import { storefrontReviewCopy } from '../../../storefront-review-copy';
 import { studioProEnabled } from '../../../studio-pro-server';
 import { readStorefrontCatalog } from '../../../storefront-catalog-server';
 import { StorefrontThumbnail } from '../appearance/storefront-gallery';
@@ -118,10 +119,11 @@ function StorefrontExtension({ item, locale, installed, href, studioHref, delive
       <dt>{center.licenseModel}</dt><dd>{center[item.kind === 'standalone' ? 'standalone' : item.distribution]}</dd>
       <dt>{copy.compatibility}</dt><dd>{copy.compatibilityResult[storefrontCompatibility(item, installed)]}</dd>
     </dl>
-    <p>{copy.availability[availability]}</p>
+    <p>{studioHref ? storefrontReviewCopy[locale].studioCatalog : copy.availability[availability]}</p>
     <div className="center-card-actions">
       <Link href={studioHref ?? href + '#storefront-' + item.id} prefetch={false}>
-        {canSelectStorefront(item, installed) ? center.viewStorefront : center.previewStorefront}
+        {studioHref ? storefrontReviewCopy[locale].studioEditor :
+          canSelectStorefront(item, installed) ? center.viewStorefront : center.previewStorefront}
       </Link>
       {connectHref && <Link href={connectHref} prefetch={false}>{extensionEnrollmentCopy[locale].title}</Link>}
     </div>
@@ -214,8 +216,11 @@ export default async function IntegrationsPage({ params, searchParams }: {
     (!search || [card.id, card.publisher, card.name.ru, card.name.en].some(value => value.normalize('NFKC').toLowerCase().includes(search))));
   const hasGlobal = filters.country === 'global' || [...connectors, ...templates].some(card => card.countries.length === 0);
   const published = currentAppearance?.published_version && currentAppearance.published && selectedStorefront(templates, currentAppearance.published);
-  const active = published && canSelectStorefront(published, platform.appearance) ? published : undefined;
-  const hasConfigured = !!active || sync?.one_c_configured === true || checkoutProviderIds.some(id => statuses[id] === 'test');
+  const studioEditorHref = shop.role === 'owner' && studioProEnabled() && canSeeStorefronts
+    ? sellerLanguagePath(href + '/appearance/studio-pro', locale) : undefined;
+  const studioPublication = currentAppearance?.published?.storefront_id === 'studio-pro' && studioEditorHref;
+  const active = !studioPublication && published && canSelectStorefront(published, platform.appearance) ? published : undefined;
+  const hasConfigured = !!studioPublication || !!active || sync?.one_c_configured === true || checkoutProviderIds.some(id => statuses[id] === 'test');
   const unknown = canIntegrate && (checkoutProviderIds.some(id => statuses[id] === 'unknown') || typeof sync?.one_c_configured !== 'boolean') ||
     canSeeStorefronts && (!currentAppearance || storefronts?.state !== 'ready');
 
@@ -234,7 +239,8 @@ export default async function IntegrationsPage({ params, searchParams }: {
         {unknown && <p role="status">{center.unknownStatus}</p>}
         {sync?.one_c_configured === true && <p><strong>1С</strong> · {center.configuredOneC}</p>}
         {active && <p><strong>{active.name[locale]}</strong> · {active.version} · {center.selectedStorefront}</p>}
-        {onPrem && storefronts?.state === 'ready' && currentAppearance?.published?.storefront_id && !active &&
+        {studioPublication && <p><Link href={studioPublication}>{storefrontReviewCopy[locale].studioEditor}</Link></p>}
+        {onPrem && !studioPublication && storefronts?.state === 'ready' && currentAppearance?.published?.storefront_id && !active &&
           <p>{center.fallbackStorefront}</p>}
         {canIntegrate && <><p>{center.externalUnknown}</p><a href={href + '#marketplace-imports'}>{center.sync}</a></>}
       </section>
@@ -286,8 +292,7 @@ export default async function IntegrationsPage({ params, searchParams }: {
       })}
       {matchingStorefronts.map(item => <StorefrontExtension key={item.id} item={item} locale={locale}
         href={appearanceHref} installed={platform.appearance} delivery={delivery}
-        studioHref={item.id === 'studio-pro' && shop.role === 'owner' && studioProEnabled()
-          ? sellerLanguagePath(href + '/appearance/studio-pro', locale) : undefined}
+        studioHref={item.id === 'studio-pro' ? studioEditorHref : undefined}
         connectHref={isEnrollmentStudio(item) ? connectHref('storefront.studio-pro') : undefined} />)}
     </div> : (registry?.status === 'ready' || storefronts?.state === 'ready') &&
       <p>{!unified && registry?.status === 'ready' && !registry.connectors.length ? copy.empty : copy.noMatches}</p>}

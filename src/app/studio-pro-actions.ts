@@ -2,13 +2,16 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import { revalidatePath } from 'next/cache';
-import { CoreError, shopHref } from './core';
+import type { AppearanceEditor } from './appearance-data';
+import { core, CoreError, shopApi, shopHref } from './core';
 import type { FormResult } from './actions';
 import type { SellerLanguage } from './seller-language';
 import { parseStudioDesignText, readStudioDesign } from './studio-design';
 import { readStudioState, studioRecord, studioVersion } from './studio-pro-data';
 import { previewStudioDraft, studioOwner, studioRequest, StudioRequestError } from './studio-pro-server';
 import { studioProCopy } from './studio-pro-copy';
+import { exactStorefront } from './storefront-policies';
+import { previousStorefront, publishedStorefront, readStorefrontPolicies, requireStorefrontReview, storefrontReview } from './storefront-review-server';
 
 type StudioOperation = 'draft' | 'validate' | 'publish' | 'restore';
 
@@ -30,6 +33,7 @@ export async function changeStudioDesign(tenant: string, operation: StudioOperat
       const expected = formVersion(form.get('draft_version'));
       const design = parseStudioDesignText(form.get('design'));
       if (!design) throw new CoreError(422);
+      if (expected !== null && form.get('replace_draft') !== 'on') throw new CoreError(422);
       const state = readStudioState(await studioRequest(tenant, token, '/draft', 'PUT', {
         expected_draft_version: expected, design,
       }));
@@ -41,11 +45,20 @@ export async function changeStudioDesign(tenant: string, operation: StudioOperat
       const result = studioRecord(await studioRequest(tenant, token, '/validate', 'POST', { draft_version: draftVersion }));
       if (result?.valid !== true || result.draft_version !== draftVersion) throw new CoreError(503);
     } else {
-      if (form.get('confirmed') !== 'on') throw new CoreError(422);
       const expected = formVersion(form.get('published_version'));
-      const state = readStudioState(await studioRequest(tenant, token));
+      const shop = shopApi(tenant);
+      const [wire, appearance, policies] = await Promise.all([
+        studioRequest(tenant, token),
+        core<AppearanceEditor>(shop + '/appearance', { token }),
+        readStorefrontPolicies(shop, token),
+      ]);
+      const state = readStudioState(wire);
       if (!state) throw new CoreError(503);
-      if (state.published_version !== expected) throw new CoreError(409);
+      if (state.published_version !== expected || appearance.published_version !== expected) throw new CoreError(409);
+      const target = operation === 'restore' ? formVersion(form.get('target_version') === 'default' ? '' : form.get('target_version')) : null;
+      const to = operation === 'publish' ? exactStorefront('studio-pro', state.license?.version) : previousStorefront(appearance, target);
+      requireStorefrontReview(form, storefrontReview(tenant, operation === 'publish' ? 'studio-publish' : 'studio-restore',
+        policies, publishedStorefront(appearance), to, state.draft_version, state.published_version, target));
       if (operation === 'publish') {
         if (!state.can_publish) throw new CoreError(403);
         const version = formVersion(form.get('draft_version'));
@@ -55,7 +68,7 @@ export async function changeStudioDesign(tenant: string, operation: StudioOperat
         }));
         if (!result?.published_version || !isDeepStrictEqual(result.published, state.draft)) throw new CoreError(503);
       } else {
-        const version = formVersion(form.get('target_version') === 'default' ? '' : form.get('target_version'));
+        const version = target;
         if (version === null ? !state.can_restore_standard : !state.can_publish) throw new CoreError(403);
         if (!expected || version === expected || (version !== null && !state.history.some(item => item.version === version))) {
           throw new CoreError(409);
