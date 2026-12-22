@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { appearanceCopy } from '../../../appearance-copy';
 import { extensionEnrollmentCopy } from '../../../integrations/extension-enrollment-copy';
 import type { Appearance } from '../../../appearance-data';
@@ -31,8 +31,8 @@ export function StorefrontThumbnail({ item, locale }: { item: Storefront; locale
   </div>;
 }
 
-function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, countryNames, connectHref, studioEditor }: {
-  item: Storefront; locale: AppearanceLocale; tags: string[]; onPreview: () => void; installedAppearance?: string;
+function StorefrontCard({ item, locale, tags, previewReady, onPreview, installedAppearance, countryNames, connectHref, studioEditor }: {
+  item: Storefront; locale: AppearanceLocale; tags: string[]; previewReady: boolean; onPreview: () => void; installedAppearance?: string;
   countryNames: ReadonlyMap<string, string>; connectHref?: string; studioEditor?: boolean;
 }) {
   const copy = appearanceCopy[locale];
@@ -55,7 +55,8 @@ function StorefrontCard({ item, locale, tags, onPreview, installedAppearance, co
         <dt>{copy.languages}</dt><dd>{item.languages.map(code => language.of(code) ?? code).join(', ') || '—'}</dd>
       </dl>
       <p className="storefront-card-availability" data-availability={availability}>{studioEditor ? storefrontReviewCopy[locale].studioCatalog : copy.availability[availability]}</p>
-      <button type="button" className="appearance-button" aria-label={`${copy.preview} · ${item.name[locale]}`} onClick={onPreview}>
+      <button type="button" className="appearance-button" aria-label={`${copy.preview} · ${item.name[locale]}`}
+        disabled={!previewReady} onClick={onPreview}>
         {copy.preview}
       </button>
       {connectHref && <div className="center-card-actions">
@@ -84,7 +85,9 @@ export function StorefrontGallery({ catalog, locale, shopName, settings, saved, 
   const [country, setCountry] = useState('');
   const [compatibleOnly, setCompatibleOnly] = useState(false);
   const [previewId, setPreviewId] = useState('');
+  const [previewReady, setPreviewReady] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => setPreviewReady(true), []);
   const preview = items.find(item => item.id === previewId);
   const searchTerm = search.trim().toLocaleLowerCase(locale);
   const countryNames = new Map(countries.map(({ code, name }) => [code, name]));
@@ -126,13 +129,16 @@ export function StorefrontGallery({ catalog, locale, shopName, settings, saved, 
             ...(savedCard === item ? [copy.current] : []),
             ...(publishedCard === item ? [copy.published] : []),
             ...(candidate === item && item !== savedCard && item !== publishedCard ? [copy.selected] : []),
-          ]} onPreview={() => {
+          ]} previewReady={previewReady} onPreview={() => {
             setPreviewId(item.id);
             dialog.current?.showModal();
           }} />)}
         </div>}
       </>)}
-    <dialog ref={dialog} className="storefront-dialog" aria-labelledby="storefront-preview-title" onClose={() => setPreviewId('')}>
+    <dialog ref={dialog} className="storefront-dialog" aria-labelledby="storefront-preview-title" onClose={event => {
+      // The native close event is queued and can arrive after another preview opens.
+      if (!event.currentTarget.open) setPreviewId('');
+    }}>
       <div className="storefront-dialog-header">
         <h3 id="storefront-preview-title">{preview ? preview.name[locale] : copy.previewTitle}</h3>
         <button type="button" className="appearance-button" onClick={() => dialog.current?.close()}>{copy.close}</button>

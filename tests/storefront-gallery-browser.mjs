@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withLocalBrowser } from './local-browser.mjs';
 
 const cards = [
@@ -168,6 +169,62 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
       style: 'nextjs-portal { display: none; }' });
   };
   await signIn('owner-a');
+  const previewScripts = url => url.hostname === '127.0.0.1' && url.pathname.startsWith('/_next/static/') && url.pathname.endsWith('.js');
+  for (const [locale, heading, previewLabel, close] of [
+    ['ru', 'Каталог витрин', 'Предпросмотр', 'Закрыть предпросмотр'],
+    ['en', 'Storefront catalog', 'Preview', 'Close preview'],
+  ]) {
+    const starterPreview = button(previewLabel + ' · ' + starter.name[locale]);
+    const atelierPreview = button(previewLabel + ' · ' + atelier.name[locale]);
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      for (const scriptDelay of [150, 600]) {
+        const scripts = Promise.withResolvers();
+        const holdScripts = async route => {
+          await scripts.promise;
+          await route.continue();
+        };
+        await page.route(previewScripts, holdScripts);
+        try {
+          await open(path + '?lang=' + locale, { waitUntil: 'commit' });
+          await visible(page.getByRole('main').getByRole('heading', { name: heading }));
+          await withoutOverflow();
+          assert.ok(await starterPreview.isDisabled(), 'The server-rendered preview must wait for hydration');
+          await delay(scriptDelay);
+        } finally {
+          scripts.resolve();
+          await page.unroute(previewScripts, holdScripts);
+        }
+        await visible(starterPreview.and(page.locator(':enabled')));
+        await starterPreview.press('Enter');
+        await visible(dialog.getByRole('heading', { name: starter.name[locale], exact: true }));
+        await capture(`hydrated-${locale}-${width}-${scriptDelay}-keyboard`, false);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await starterPreview.click();
+        await visible(dialog.getByRole('heading', { name: starter.name[locale], exact: true }));
+
+        // Close and reopen in the same task so the native close event is still queued.
+        await page.evaluate(async ({ closeLabel, nextLabel }) => {
+          const modal = document.querySelector('.storefront-dialog');
+          const closeButton = [...modal.querySelectorAll('button')].find(item => item.textContent === closeLabel);
+          const nextButton = [...document.querySelectorAll('.storefront-card button')].find(item => item.ariaLabel === nextLabel);
+          const closed = new Promise(resolve => modal.addEventListener('close', resolve, { once: true }));
+          closeButton.click();
+          nextButton.click();
+          await closed;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }, { closeLabel: close, nextLabel: previewLabel + ' · ' + atelier.name[locale] });
+        assert.ok(await dialog.getByRole('heading', { name: atelier.name[locale], exact: true }).isVisible(),
+          'The queued close event must leave the next preview open');
+        await visible(dialog.getByText(seed.headline, { exact: true }));
+        await capture(`hydrated-${locale}-${width}-${scriptDelay}-next-card`, false);
+        await button(close).click();
+        await dialog.waitFor({ state: 'hidden' });
+      }
+    }
+  }
+  console.log('Chromium: hydration delay 150/600 ms, Enter, click and queued close, RU/EN at 390/1440 passed');
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await open(path);
