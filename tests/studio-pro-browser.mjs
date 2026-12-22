@@ -334,15 +334,18 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   await button('Validate draft').click();
   await page.getByText('Draft passed validation.', { exact: true }).waitFor();
   const summary = page.locator('.storefront-review');
-  for (const [locale, before, after, submit] of [
-    ['en', 'Atelier Paper · 1.0.0', 'Studio Pro · 1.0.0', 'Publish draft'],
-    ['ru', 'Бумажное ателье · 1.0.0', 'Студия Про · 1.0.0', 'Опубликовать черновик'],
+  for (const [locale, before, after, submit, afterGrace] of [
+    ['en', 'Atelier Paper · 1.0.0', 'Studio Pro · 1.0.0', 'Publish draft',
+      'Then the standard storefront takes over, and the design and draft are kept.'],
+    ['ru', 'Бумажное ателье · 1.0.0', 'Студия Про · 1.0.0', 'Опубликовать черновик',
+      'Затем включится базовая витрина, а дизайн и черновик сохранятся.'],
   ]) {
     if (locale === 'ru') await open(root + '?lang=ru');
     await button((locale === 'en' ? 'Review consequences' : 'Проверить последствия') + ' · ' + submit).click();
     const selection = summary.locator('.storefront-review-selection');
     await selection.getByText(before, { exact: true }).waitFor();
     await selection.getByText(after, { exact: true }).waitFor();
+    await summary.locator('.storefront-review-summary p').filter({ hasText: afterGrace }).waitFor();
     const retention = actualPolicies?.items.find(item => item.id === 'studio-pro' && item.version === '1.0.0')?.retention[locale]
       ?? (locale === 'ru' ? 'Условия Studio 1.0.0' : 'Studio policy 1.0.0');
     await summary.getByText(retention, { exact: true }).first().waitFor();
