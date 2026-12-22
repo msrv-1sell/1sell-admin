@@ -19,7 +19,7 @@ import { studioProEnabled } from '../../../studio-pro-server';
 import { AppearanceWorkspace } from './workspace';
 import { exactStorefront, standardStorefront, storefrontRef, storefrontRefKey } from '../../../storefront-policies';
 import { previousStorefront, publishedStorefront, readStorefrontPolicies, storefrontReview } from '../../../storefront-review-server';
-import { storefrontReviewCopy } from '../../../storefront-review-copy';
+import { storefrontReviewCopy, storefrontTitle } from '../../../storefront-review-copy';
 import { PublicationReview } from './storefront-review';
 
 export default async function AppearancePage({ params, searchParams }: {
@@ -79,7 +79,9 @@ export default async function AppearancePage({ params, searchParams }: {
   const restoreChoices = [
     { value: 'default', label: copy.defaultVersion, review: publicationReview(null, 'restore'), operation: 'reset' as const },
     ...state.history.filter(item => item.version !== state.published_version).map(item => ({
-      value: item.version, label: date.format(new Date(item.published_at)) + ' UTC · ' + item.version.slice(0, 8),
+      value: item.version,
+      label: storefrontTitle(previousStorefront(state, item.version), items, locale) +
+        ' — ' + date.format(new Date(item.published_at)) + ' UTC · ' + item.version.slice(0, 8),
       review: publicationReview(item.version, 'restore'), operation: 'restore' as const,
     })),
   ];
@@ -119,11 +121,11 @@ export default async function AppearancePage({ params, searchParams }: {
       {canPublish && state.draft && !unavailableDraft && <PublicationReview locale={locale} policies={policies} names={items}
         choices={[{ value: 'publish', label: copy.publish, review: publicationReview(null, 'publish'), operation: 'publish' }]}
         action={changeAppearance.bind(null, tenant, 'publish', locale)} submit={copy.publish} confirm={copy.confirmPublish}
-        draftVersion={state.draft_version} publishedVersion={state.published_version} />}
+        draftVersion={state.draft_version} publishedVersion={state.published_version} copiesHref={canWrite ? "#storefront-copies" : undefined} />}
       {canPublish && state.published_version && <PublicationReview locale={locale} policies={policies} names={items}
         choices={restoreChoices} chooseLabel={copy.versionToRestore} placeholder={copy.selectVersion}
         action={changeAppearance.bind(null, tenant, 'restore', locale)} submit={copy.restoreButton} confirm={copy.confirmRestore}
-        publishedVersion={state.published_version} />}
+        publishedVersion={state.published_version} copiesHref={canWrite ? "#storefront-copies" : undefined} />}
     </section>
   </main>;
 }

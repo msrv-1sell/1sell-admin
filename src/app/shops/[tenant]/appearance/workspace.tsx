@@ -101,7 +101,7 @@ export function AppearanceWorkspace({ state, catalog, tenant, locale, shopName, 
           }}>{copy.chooseStandard}</button>
           <button type="button" className="appearance-button" onClick={() => setResetReview(false)}>{reviewCopy.cancel}</button>
         </div>}
-        <div className="storefront-copy-actions">
+        <div id="storefront-copies" className="storefront-copy-actions" tabIndex={-1}>
           <AppearanceCopyButton settings={appearanceBackup(localSettings)} label={reviewCopy.downloadLocal} name="appearance-editor.json" />
           {state.draft && <AppearanceCopyButton settings={appearanceBackup(state.draft)} label={reviewCopy.downloadDraft} name="appearance-draft.json" />}
           {state.published && <AppearanceCopyButton settings={appearanceBackup(state.published)} label={reviewCopy.downloadPublished} name="appearance-published.json" />}

@@ -227,8 +227,11 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await button('Close preview').click();
   await button('Preview · Independent Demo').click();
   await visible(dialog.getByText(/Standalone apps cannot be previewed/));
+  await visible(dialog.getByText(/Additional data is held separately/));
+  await visible(dialog.getByText(/Hosting operator, 21 days/));
+  await visible(dialog.getByText(/Download from the operator/));
+  await dialog.getByText('Publisher policy and technical details', { exact: true }).click();
   await visible(dialog.getByText('External storage', { exact: true }));
-  await visible(dialog.getByText('Hosting operator, 21 days', { exact: true }));
   assert.equal(await button('Choose for draft').count(), 0);
   await button('Close preview').click();
 
@@ -284,7 +287,10 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(shops.a.draft.accent, '#335577');
   assert.equal(shops.a.draft.theme, 'classic');
   await review('Publish draft');
-  await visible(text('Declared by the publisher'));
+  const details = page.locator('.storefront-review details').first();
+  assert.ok(!(await details.evaluate(element => element.open)));
+  await details.locator('summary').click();
+  await visible(text(/Declared by the publisher/));
   await button('Cancel').click();
   assert.equal(publicationCalls, 0);
   await review('Publish draft');
@@ -295,6 +301,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(publicationCalls, 0);
   await open(path + '?lang=en');
   await review('Publish draft');
+  await details.locator('summary').click();
   await visible(text('Switch policy B'));
   await label('I reviewed this version in the preview').check();
   await capture('policy-publish-en-390', false);
@@ -302,13 +309,15 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await visible(text('Appearance published.'));
   assert.equal(shops.a.published.storefront_id, atelier.id);
   assert.equal(shops.b.published, null);
-  await label('Version to restore').selectOption(baseline);
+  const history = label('Version to restore');
+  assert.match(await history.locator('option[value="' + baseline + '"]').textContent(), /Standard storefront/);
+  await history.selectOption(baseline);
   await review('Restore appearance');
   await label('Replace the current storefront appearance').check();
   await label('Version to restore').selectOption('default');
   assert.equal(await label('Replace the current storefront appearance').count(), 0);
   await review('Restore appearance');
-  await visible(text(/current logo, navigation, copy and colours will disappear/));
+  await visible(text(/Reset hides the current logo, navigation, copy and colours/));
   assert.ok(!(await label('Replace the current storefront appearance').isChecked()));
   await button('Cancel').click();
   assert.equal(publicationCalls, 1);
@@ -318,6 +327,12 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await button('Restore appearance').click();
   await visible(text('Appearance restored.'));
   assert.deepEqual(shops.a.published, seed);
+  assert.match(await history.locator('option', { hasText: 'Atelier Paper' }).textContent(), /Atelier Paper · 1\.0\.0/);
+  const oldPolicyMode = policyMode;
+  policyMode = 'old';
+  await open(path + '?lang=en');
+  assert.ok(await history.locator('option', { hasText: 'Storefront for this revision is unknown' }).count() >= 1);
+  policyMode = oldPolicyMode;
 
   catalogMode = 'removed';
   await open(path + '?lang=en');
@@ -357,6 +372,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
     await button('Save draft').click();
     await visible(text('Draft saved.'));
     await review('Publish draft');
+    await page.locator('.storefront-review details summary[aria-label*="Studio Pro · 1.1.0"]').click();
     await visible(text('Exact new Studio version'));
     assert.equal(await text('Old Studio version').count(), 0);
     await label('I reviewed this version in the preview').check();

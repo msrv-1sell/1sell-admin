@@ -7,6 +7,8 @@ import { reverseKeys, studioDesign } from './studio-pro-fixture.mjs';
 
 const profile = process.argv[2] ?? 'saas';
 const visualDir = process.argv[3];
+const actualPolicies = process.env.STUDIO_POLICY_FIXTURE
+  ? JSON.parse(await readFile(process.env.STUDIO_POLICY_FIXTURE, 'utf8')) : undefined;
 assert.ok(['saas', 'off', 'on-prem', 'private'].includes(profile));
 process.env.INTEGRATION_ACCESS_MODE = profile === 'on-prem' ? 'on-prem' : 'saas';
 process.env.STUDIO_PRO_UI_ENABLED = profile === 'off' ? '0' : '1';
@@ -19,7 +21,13 @@ const products = {
   b: [{ id: 'mug-b', title: 'Товар другого магазина' }],
 };
 let draft = null;
-let published = null;
+const atelier = { id: 'atelier-paper', version: '1.0.0', publisher: 'Atelier Demo',
+  name: { ru: 'Бумажное ателье', en: 'Atelier Paper' }, description: { ru: 'Демо', en: 'Demo' },
+  countries: [], languages: ['ru', 'en'], license: 'MIT', kind: 'template', distribution: 'community',
+  compatibility: 'appearance-v1', preset: { theme: 'soft', accent: '#9a3412', layout: 'editorial' } };
+const initialPublication = profile === 'saas' ? { version: crypto.randomUUID(), template: atelier, design: null } : null;
+const oldPublication = { version: crypto.randomUUID(), published_at: '2026-12-20T00:00:00Z' };
+let published = initialPublication;
 let prior = null;
 let coreMode = 'normal';
 let ownerCanWrite = true;
@@ -44,9 +52,10 @@ const defaultAppearance = { theme: 'classic', accent: '#2563eb', brand: null, he
   logo_url: null, cover_url: null, navigation: [] };
 const fixtureState = () => ({ draft_version: draft?.version ?? null, draft: draft?.design ?? null,
   published_version: published?.version ?? null, published: published?.design ?? null,
-  history: [published, prior].filter(Boolean).map(({ version, design }) => ({ version, published_at: '2026-12-22T00:00:00Z',
-    storefront_id: design ? 'studio-pro' : null, storefront_version: design ? '1.0.0' : null,
-  })),
+  history: [...[published, prior].filter(Boolean).map(({ version, design, template }) => ({ version, published_at: '2026-12-22T00:00:00Z',
+    storefront_id: design ? 'studio-pro' : template?.id ?? null,
+    storefront_version: design ? '1.0.0' : template?.version ?? null,
+  })), oldPublication],
   can_publish: ownerCanWrite && licenseStatus !== 'display_grace' && licenseStatus !== 'revoked' &&
     (profile !== 'on-prem' || licenseStatus === 'confirmed'),
   can_restore_standard: Boolean(published), can_attach_license: profile === 'on-prem', license: license() });
@@ -73,18 +82,22 @@ const stub = createServer(async (req, res) => {
     if (operation && !permissions().includes(operation)) return json(403);
     return json(200, { tenant_id: tenant, name: shops[tenant], role: staff ? 'staff' : 'owner', operations: permissions() });
   }
-  if (route === '/appearance') return json(200, { ...fixtureState(), published: published?.design ?
-    { ...defaultAppearance, storefront_id: 'studio-pro', storefront_version: '1.0.0' } : null,
+  if (route === '/appearance') return json(200, {
+    ...(tenant === 'a' ? fixtureState() : { published_version: null, history: [] }),
+    published: tenant === 'a' && published ? { ...defaultAppearance, storefront_id: published.design ? 'studio-pro' : published.template?.id ?? null,
+      storefront_version: published.design ? '1.0.0' : published.template?.version ?? null } : null,
     draft: mediaOrigin ? { ...defaultAppearance, brand: shops[tenant], logo_url: '/media/owner-logo.png' } : null,
-    media_origin: mediaOrigin });
+    media_origin: mediaOrigin,
+  });
   if (route === '/appearance/storefront-policies') {
+    if (actualPolicies) return json(200, actualPolicies);
     const pair = { ru: 'Условия Studio 1.0.0', en: 'Studio policy 1.0.0' };
     return json(200, { schema_version: 1, items: [{ id: 'studio-pro', version: '1.0.0',
       saas: true, self_hosted: true, ai_ready: true, verified: false, storage: 'core_only',
       additional_data: pair, on_switch: pair, on_expiry: pair, retention: pair, export_instructions: pair,
     }] });
   }
-  if (route === '/appearance/storefronts') return json(200, { schema_version: 1, items: [] });
+  if (route === '/appearance/storefronts') return json(200, { schema_version: 1, items: [atelier] });
   if (route === '/catalog') return json(200, products[tenant]);
   if (prefix !== '/internal/v1' || !route.startsWith('/studio-design')) return json(404);
   const op = route.slice('/studio-design'.length);
@@ -307,31 +320,62 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   await ai.getByRole('heading', { name: 'Предпросмотр предложения ИИ' }).waitFor();
   assert.equal(providerCalls, 1);
   assert.equal(draft, null);
-  assert.equal(published, null);
+  assert.equal(published, initialPublication);
   assert.equal(await page.getByText('must-not-reach-browser').count(), 0);
   await ai.getByRole('heading', { name: 'Предпросмотр предложения ИИ' }).scrollIntoViewIfNeeded();
   await capture('ru-ai-candidate-390');
   await ai.getByRole('button', { name: 'Сохранить результат в черновик' }).click();
   await button('Проверить черновик').waitFor();
   assert.deepEqual(draft.design, suggested);
-  assert.equal(published, null);
+  assert.equal(published, initialPublication);
 
   await open(root + '?lang=en');
   assert.deepEqual(await download('Download draft settings', 'studio-draft.json'), suggested);
   await button('Validate draft').click();
   await page.getByText('Draft passed validation.', { exact: true }).waitFor();
+  const summary = page.locator('.storefront-review');
+  for (const [locale, before, after, submit] of [
+    ['en', 'Atelier Paper · 1.0.0', 'Studio Pro · 1.0.0', 'Publish draft'],
+    ['ru', 'Бумажное ателье · 1.0.0', 'Студия Про · 1.0.0', 'Опубликовать черновик'],
+  ]) {
+    if (locale === 'ru') await open(root + '?lang=ru');
+    await button((locale === 'en' ? 'Review consequences' : 'Проверить последствия') + ' · ' + submit).click();
+    const selection = summary.locator('.storefront-review-selection');
+    await selection.getByText(before, { exact: true }).waitFor();
+    await selection.getByText(after, { exact: true }).waitFor();
+    const retention = actualPolicies?.items.find(item => item.id === 'studio-pro' && item.version === '1.0.0')?.retention[locale]
+      ?? (locale === 'ru' ? 'Условия Studio 1.0.0' : 'Studio policy 1.0.0');
+    await summary.getByText(retention, { exact: true }).first().waitFor();
+    assert.ok(await summary.locator('details').evaluateAll(nodes => nodes.every(node => !node.open)));
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await summary.locator('h3').evaluate(node => node.scrollIntoView({ block: 'start' }));
+      const firstScreen = await summary.locator('.storefront-review-summary').evaluate(node => {
+        const blocks = [...node.querySelectorAll('dt')];
+        const details = [...node.querySelectorAll('dd p')];
+        return [...blocks, ...details].every(item => {
+          const rect = item.getBoundingClientRect();
+          return rect.top >= 0 && rect.bottom <= innerHeight;
+        });
+      });
+      assert.ok(firstScreen, 'The names, key risks and copies should fit on the first screen at ' + width + ' ' + locale);
+      await capture('atelier-to-studio-' + locale + '-' + width);
+    }
+    await button(locale === 'ru' ? 'Отменить' : 'Cancel').click();
+    assert.ok(calls.every(call => call.op !== '/publish'));
+  }
+  await open(root + '?lang=en');
   await review('Publish draft');
-  await page.getByText('Studio policy 1.0.0', { exact: true }).first().waitFor();
   await button('Cancel').click();
   assert.ok(calls.every(call => call.op !== '/publish'));
   await review('Publish draft');
   await button('Publish draft').click();
-  assert.equal(published, null);
+  assert.equal(published, initialPublication);
   await page.getByLabel('I confirm publishing this draft for customers').check();
   coreMode = 'expired';
   await button('Publish draft').click();
   await page.getByText('Publishing rights for this version are unavailable.', { exact: false }).waitFor();
-  assert.equal(published, null);
+  assert.equal(published, initialPublication);
   coreMode = 'normal';
   await page.getByLabel('I confirm publishing this draft for customers').check();
   await button('Publish draft').click();
@@ -339,9 +383,12 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
   assert.deepEqual(published.design, suggested);
 
   assert.deepEqual(await download('Download published settings', 'studio-published.json'), suggested);
-  await page.getByLabel('Version to restore').selectOption('default');
+  const history = page.getByLabel('Version to restore');
+  assert.match(await history.locator('option[value="' + initialPublication.version + '"]').textContent(), /Atelier Paper · 1\.0\.0/);
+  assert.match(await history.locator('option[value="' + oldPublication.version + '"]').textContent(), /Storefront for this revision is unknown/);
+  await history.selectOption('default');
   await review('Restore a previous appearance');
-  await page.getByText(/current logo, navigation, copy and colours will disappear/).waitFor();
+  await page.getByText(/Reset hides the current logo, navigation, copy and colours/).waitFor();
   await page.getByLabel('I confirm restoring this version for customers').check();
   await button('Restore a previous appearance').click();
   await page.getByText('Previous appearance restored.', { exact: true }).waitFor();

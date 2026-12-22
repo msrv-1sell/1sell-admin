@@ -141,11 +141,11 @@ export function StorefrontGallery({ catalog, locale, shopName, settings, saved, 
         {preview.id === 'studio-pro' && studioEditorHref ? <p>{storefrontReviewCopy[locale].studioCatalog}{' '}
           <a href={studioEditorHref}>{storefrontReviewCopy[locale].studioEditor}</a></p> :
           <p>{copy.availability[storefrontAvailability(preview, installedAppearance)]}</p>}
+        <StorefrontConsequences locale={locale} policies={policies} names={items}
+          from={storefrontRef(settings)} to={exactStorefront(preview.id, preview.version)} operation="choose" />
         {preview.preset ? <AppearancePreview key={preview.id} settings={{ ...settings, theme: preview.preset.theme, accent: preview.preset.accent }}
           shopName={shopName} mediaOrigin={mediaOrigin} locale={locale} layout={preview.preset.layout} /> : <p>{copy.standalonePreview}</p>}
         {preview.distribution === 'commercial' && preview.kind === 'template' && !(preview.id === 'studio-pro' && studioEditorHref) && <p>{copy.commercialFallback}</p>}
-        <StorefrontConsequences locale={locale} policies={policies} names={items}
-          from={storefrontRef(settings)} to={exactStorefront(preview.id, preview.version)} operation="choose" />
         {canWrite && !(preview.id === 'studio-pro' && studioEditorHref) && canSelectStorefront(preview, installedAppearance) &&
           <button type="button" className="appearance-button appearance-primary" onClick={() => {
             dialog.current?.close();

@@ -1,3 +1,8 @@
+import type { Storefront } from './storefront-catalog';
+import type { PolicyLocale, StorefrontRef } from './storefront-policies';
+
+export type StorefrontNames = Pick<Storefront, 'id' | 'version' | 'name'>[];
+
 export const storefrontReviewCopy = {
   ru: {
     title: 'Что изменится при смене витрины',
@@ -7,21 +12,32 @@ export const storefrontReviewCopy = {
     studioCatalog: 'Каталожная карточка. Право на выпуск и точная версия показаны в редакторе Studio Pro.',
     studioEditor: 'Открыть редактор Studio Pro',
     same: 'Витрина останется прежней.',
-    unknown: 'Для этой версии сведения о дополнительных данных, сроках удаления и выгрузке неизвестны.',
-    standardData: 'Базовая витрина использует данные магазина в Core.',
-    coreData: 'Товары, остатки, заказы и платежи остаются в Core. Сведения ниже относятся к оформлению и дополнительным данным витрины.',
+    unnamed: 'Витрина',
+    unknown: 'Для этой версии неизвестно, какие дополнительные данные хранятся, кто их удаляет и как их выгрузить.',
+    stays: 'Что останется в магазине',
+    loss: 'Что перестанет отображаться или может быть потеряно',
+    save: 'Что сохранить заранее',
+    coreData: 'Товары, остатки, заказы и платежи останутся в 1sell.',
+    keepEditor: 'Товары, заказы и оплата не меняются. Тексты, логотип и меню останутся в редакторе.',
+    localCopy: 'Скачайте JSON нужных настроек из кабинета. Медиафайлы сохраните отдельно.',
+    studioCopy: 'Скачайте JSON черновика и опубликованного дизайна. На своём сервере сохраните нужные файлы дизайна. Изображения и история в JSON не входят.',
+    copies: 'Перейти к копиям оформления',
+    external: 'Дополнительные данные хранятся отдельно. Показ, хранение и удаление зависят от владельца данных или его хостинга.',
+    unknownStorage: 'Место хранения дополнительных данных неизвестно.',
+    policyDetails: 'Политика поставщика и технические сведения',
     publisher: 'Заявлено поставщиком', verified: 'Сведения проверены 1sell',
-    storageLabel: 'Хранение', storage: { core_only: 'Данные в Core', external: 'Внешнее хранилище', unknown: 'Неизвестно' },
+    storageLabel: 'Хранение', storage: { core_only: 'Данные в 1sell (Core)', external: 'Внешнее хранилище', unknown: 'Неизвестно' },
     saas: '1sell SaaS', self_hosted: 'Свой сервер', ai_ready: 'Поддержка ИИ',
     yes: 'Да', no: 'Нет',
     fields: { additional_data: 'Дополнительные данные', on_switch: 'При смене', on_expiry: 'При окончании права',
       retention: 'Кто и когда может удалить', export_instructions: 'Как выгрузить до смены или удаления' },
-    studio: 'У годовой Studio Pro 365 дней оплаченного показа. Ещё 14 дней действует только показ ранее опубликованной витрины. У бессрочной лицензии окончание обновлений не прекращает показ приобретённой версии. Возврат основной покупки прекращает право показа, а возврат продления снимает только его вклад в обновления. При окончании права сохранённый дизайн и черновик остаются в кабинете. При явной смене прежний дизайн остаётся в истории. Для его возврата требуется действующее право.',
-    choose: 'Выбор карточки заменит тему и акцент в редакторе, в том числе несохранённые значения. Остальные поля сохранятся в редакторе.',
+    studio: 'Годовая Studio Pro: 365 дней показа и ещё 14 дней только для уже опубликованной витрины. У бессрочной лицензии показ приобретённой версии сохраняется после окончания обновлений.',
+    studioRefund: 'Возврат основной покупки прекращает показ. Возврат продления затрагивает только срок обновлений.',
+    choose: 'Выбор заменит тему и акцент, включая несохранённые значения.',
     draft: 'Сохранение заменит предыдущий черновик оформления. Витрина для покупателей изменится после публикации.',
     publish: 'Покупатели увидят опубликованный черновик. Блоки и оформление прежней витрины могут перестать отображаться.',
     restore: 'Версия из истории заменит всё опубликованное оформление, включая логотип, меню и цвета. Несохранённые изменения в эту версию не попадут.',
-    reset: 'Сброс заменит опубликованное оформление стандартными настройками. Текущие логотип, меню, тексты и цвета перестанут отображаться. Их можно попробовать вернуть из истории, если прежняя версия доступна.',
+    reset: 'При сбросе текущие логотип, меню, тексты и цвета перестанут отображаться. Их можно восстановить из истории, если прежняя версия доступна.',
     replaceStudio: 'Сохранение заменит текущий черновик Studio Pro. Скачайте его настройки, чтобы сохранить прежний вариант.',
     select: 'Проверить последствия', confirm: 'Я проверил последствия для выбранной витрины',
     cancel: 'Отменить',
@@ -31,7 +47,6 @@ export const storefrontReviewCopy = {
     copyScope: 'Файл JSON содержит настройки оформления и ссылки на медиа. Для копии самих файлов сохраните их отдельно. Сторонние данные выгружаются по правилам поставщика.',
     unsaved: 'Сохранённая версия изменилась. Ваши правки ещё в редакторе. Скачайте их перед загрузкой новой версии.',
     loadSaved: 'Загрузить сохранённые настройки',
-    changed: 'Настройки или сведения о витрине изменились. Обновите страницу и заново подтвердите действие.',
   },
   en: {
     title: 'What changes when you switch storefronts',
@@ -41,21 +56,32 @@ export const storefrontReviewCopy = {
     studioCatalog: 'Catalog listing. See the Studio Pro editor for publishing rights and the exact version.',
     studioEditor: 'Open the Studio Pro editor',
     same: 'The storefront will stay the same.',
-    unknown: 'There is no information for this version about additional data, deletion deadlines, or export.',
-    standardData: 'The standard storefront uses your shop data in Core.',
-    coreData: 'Products, inventory, orders and payments stay in Core. The details below cover appearance and additional storefront data.',
+    unnamed: 'Storefront',
+    unknown: 'It is unknown which additional data this version stores, who deletes it, or how to export it.',
+    stays: 'What stays in your shop',
+    loss: 'What goes out of view or may be lost',
+    save: 'What to save first',
+    coreData: 'Products, inventory, orders and payments stay in 1sell.',
+    keepEditor: 'Products, orders and payments stay as they are. Copy, logo and navigation stay in the editor.',
+    localCopy: 'Download the settings you need as JSON from the dashboard. Save media files separately.',
+    studioCopy: 'Download the draft and published design as JSON. On your own server, save the design files you need. Images and history are excluded.',
+    copies: 'Go to appearance copies',
+    external: 'Additional data is held separately. Display, retention and deletion depend on the data owner or hosting provider.',
+    unknownStorage: 'The storage location for additional data is unknown.',
+    policyDetails: 'Publisher policy and technical details',
     publisher: 'Declared by the publisher', verified: 'Verified by 1sell',
-    storageLabel: 'Storage', storage: { core_only: 'Data in Core', external: 'External storage', unknown: 'Unknown' },
+    storageLabel: 'Storage', storage: { core_only: 'Data in 1sell (Core)', external: 'External storage', unknown: 'Unknown' },
     saas: '1sell SaaS', self_hosted: 'Self-hosted', ai_ready: 'AI support',
     yes: 'Yes', no: 'No',
     fields: { additional_data: 'Additional data', on_switch: 'On switch', on_expiry: 'When rights end',
       retention: 'Who can delete data and when', export_instructions: 'How to export before switching or deletion' },
-    studio: 'Annual Studio Pro includes 365 days of paid display. The extra 14 days cover display of an already published storefront only. When updates end under a perpetual license, the purchased version stays available for display. A refund of the main purchase ends display rights. A refund of a renewal removes only its contribution to the update period. When rights end, the saved design and draft remain in the dashboard. After an explicit switch, the old design remains in history. Restoring it requires an active right.',
-    choose: 'Choosing this card replaces the theme and accent in the editor, including unsaved values. Other editor fields are kept.',
+    studio: 'Annual Studio Pro includes 365 days of display plus 14 additional days for an already published storefront only. A perpetual license keeps the purchased version on display after updates end.',
+    studioRefund: 'A refund of the main purchase ends display. A renewal refund affects only the update period.',
+    choose: 'Choosing this card replaces the theme and accent, including unsaved values.',
     draft: 'Saving replaces the previous appearance draft. Customers see the change after you publish.',
     publish: 'Customers will see the published draft. Sections and styling from the previous storefront may disappear from view.',
     restore: 'A version from history replaces the entire published appearance, including the logo, navigation and colours. Unsaved changes are excluded.',
-    reset: 'Reset replaces the published appearance with the standard settings. The current logo, navigation, copy and colours will disappear from view. You can try restoring them from history if the previous version is available.',
+    reset: 'Reset hides the current logo, navigation, copy and colours. You can restore them from history if the previous version is available.',
     replaceStudio: 'Saving replaces the current Studio Pro draft. Download its settings to keep a copy.',
     select: 'Review consequences', confirm: 'I reviewed the consequences for the selected storefront',
     cancel: 'Cancel',
@@ -65,6 +91,15 @@ export const storefrontReviewCopy = {
     copyScope: 'The JSON file contains appearance settings and media references. Save the media files separately for a copy. Export third-party data using the publisher’s instructions.',
     unsaved: 'The saved version changed. Your edits are still in the editor. Download them before loading the new version.',
     loadSaved: 'Load saved settings',
-    changed: 'The appearance or storefront information changed. Refresh the page and review the action again.',
   },
 } as const;
+
+export function storefrontTitle(ref: StorefrontRef, names: StorefrontNames, locale: PolicyLocale) {
+  const copy = storefrontReviewCopy[locale];
+  if (ref.kind === 'standard') return copy.standard;
+  if (ref.kind === 'unknown') return copy.unknownName;
+  const known = names.find(item => item.id === ref.id && item.version === ref.version) ?? names.find(item => item.id === ref.id);
+  const title = known?.name[locale] ?? (ref.id === 'studio-pro'
+    ? (locale === 'ru' ? 'Студия Про' : 'Studio Pro') : copy.unnamed + ' (' + ref.id + ')');
+  return title + ' · ' + ref.version;
+}

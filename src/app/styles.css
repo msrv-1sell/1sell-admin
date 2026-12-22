@@ -574,19 +574,26 @@ th[scope="row"] { overflow-wrap: anywhere; }
 .appearance-preview-mobile .appearance-preview-banner img { width: 100%; }
 
 .storefront-review { padding: .8rem 0; overflow-wrap: anywhere; }
-.storefront-review > h3 { margin: 0 0 .45rem; }
-.storefront-review > p { line-height: 1.5; }
-.storefront-review-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.storefront-review-grid > div { background: #f3f7fb; border: 1px solid #d5e0ec; border-radius: .55rem; padding: .7rem .85rem; }
-.storefront-review h4, .storefront-policy-name { margin: 0 0 .35rem; }
-.storefront-review :is(dl, dd), .storefront-policy-overview :is(dl, dd) { margin: 0; }
-.storefront-review dt, .storefront-policy-overview dt { font-weight: 650; margin: .55rem 0 .12rem; }
-.storefront-review dd, .storefront-policy-overview dd { line-height: 1.45; }
+.storefront-review > h3 { margin: 0 0 .45rem; scroll-margin-block: .6rem; }
+.storefront-review-selection { display: flex; flex-wrap: wrap; gap: .35rem 1.6rem; padding: .55rem .7rem;
+  background: #edf4fa; border-radius: .45rem; line-height: 1.4; }
+.storefront-review-selection div { display: flex; flex-wrap: wrap; column-gap: .45rem; }
+.storefront-review-selection span { color: #43566f; }
+.storefront-review-summary, .storefront-review-summary dd,
+.storefront-policy-sources :is(dl, dd) { margin: 0; }
+.storefront-review-summary > div { border-bottom: 1px solid #dfe7ef; padding: .55rem 0; }
+.storefront-review-summary dt, .storefront-policy-sources dt { font-weight: 700; }
+.storefront-review-summary p { margin: .22rem 0 0; line-height: 1.45; }
+.storefront-review-summary a { display: inline-block; margin-top: .25rem; }
+.storefront-policy-sources { margin: .6rem 0 0; line-height: 1.42; overflow-wrap: anywhere; }
+.storefront-policy-source { margin-bottom: .45rem; padding: .55rem .7rem; border-inline-start: 2px solid #b9ccdf; }
+.storefront-policy-source p, .storefront-policy-note { margin: 0 0 .35rem; }
+.storefront-policy-sources dl > div + div, .storefront-policy-declaration dl > div:first-of-type { margin-top: .3rem; }
+.storefront-policy-declaration { margin-top: .55rem; }
+.storefront-policy-declaration summary { cursor: pointer; color: #204e79; font-weight: 650; }
+.storefront-policy-declaration[open] summary { margin-bottom: .46rem; }
 .storefront-review-control { margin: .9rem 0; }
 .storefront-review-control > label { display: grid; gap: .28rem; max-width: 26rem; margin-bottom: .45rem; }
 .storefront-review-control fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
 .storefront-review-control fieldset button { margin: .45rem 0; }
 .storefront-copy-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin: .7rem 0; }
-@media (max-width: 40rem) {
-  .storefront-review-grid { grid-template-columns: minmax(0, 1fr); }
-}

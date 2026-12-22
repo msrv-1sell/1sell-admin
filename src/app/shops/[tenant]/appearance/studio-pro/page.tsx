@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ActionForm } from '../../../../action-form';
-import type { AppearanceEditor } from '../../../../appearance-data';
+import { appearanceBackup, type AppearanceEditor } from '../../../../appearance-data';
 import { core, shopApi, shopHref } from '../../../../core';
 import { isOnPremInstallation } from '../../../../installation-mode';
 import { sellerLanguage, sellerLanguagePath, type SellerLanguage } from '../../../../seller-language';
@@ -19,7 +19,8 @@ import { StudioLink } from './studio-link';
 import { StudioDraftForm } from './studio-draft-form';
 import { AppearanceCopyButton, PolicyFacts, PublicationReview } from '../storefront-review';
 import { exactStorefront, storefrontRef } from '../../../../storefront-policies';
-import { storefrontReviewCopy } from '../../../../storefront-review-copy';
+import { readStorefrontCatalog } from '../../../../storefront-catalog-server';
+import { storefrontReviewCopy, storefrontTitle } from '../../../../storefront-review-copy';
 import { previousStorefront, publishedStorefront, readStorefrontPolicies, storefrontReview } from '../../../../storefront-review-server';
 import './studio.css';
 
@@ -58,16 +59,19 @@ export default async function StudioProPage({ params, searchParams }: {
   if (!session) notFound();
 
   const { access, token } = session;
-  const [workspace, appearance, sampleProducts, policies] = await Promise.all([
+  const onPrem = isOnPremInstallation();
+  const [workspace, appearance, sampleProducts, policies, catalog] = await Promise.all([
     readStudioWorkspace(tenant, token),
     core<AppearanceEditor>(shopApi(tenant) + '/appearance', { token }).catch(() => undefined),
     studioRequest(tenant, token, '/products?limit=12').then(data => studioProducts(studioRecord(data)?.products))
       .catch(() => access.operations.includes('catalog.read') ?
         core<unknown>(shopApi(tenant) + '/catalog?limit=12&offset=0', { token }).then(data => studioProducts(data)).catch(() => null) : null),
     readStorefrontPolicies(shopApi(tenant), token),
+    readStorefrontCatalog(shopApi(tenant), token, onPrem),
   ]);
   if (workspace.denied) notFound();
   const { state } = workspace;
+  const names = catalog.state === 'ready' ? catalog.items : [];
   const selectedDesign = state?.draft ?? state?.published ?? null;
   const baseline = state && !selectedDesign ? await previewStudioBaseline(tenant, token) : undefined;
   const design = selectedDesign ?? baseline?.design ?? null;
@@ -77,6 +81,8 @@ export default async function StudioProPage({ params, searchParams }: {
   const brand = { name: settings?.brand || access.name, headline: settings?.headline ?? null,
     description: settings?.description ?? null, cover: studioMediaUrl(appearance?.media_origin, settings?.cover_url),
     logo: studioMediaUrl(appearance?.media_origin, settings?.logo_url) };
+  const publishedCopy = state?.published ?? (appearance?.published ? appearanceBackup(appearance.published) : undefined);
+  const copiesHref = state?.draft || publishedCopy ? '#storefront-copies' : undefined;
   const draftVersion = state?.draft_version ?? '';
   const publishedVersion = state?.published_version ?? '';
   const canWrite = Boolean(state && access.operations.includes('appearance.write'));
@@ -98,7 +104,9 @@ export default async function StudioProPage({ params, searchParams }: {
     ...(canRestoreStandard ? [{ value: 'default', label: reviewCopy.standard, review: review('studio-restore', null),
       operation: 'reset' as const }] : []),
     ...(canPublish && state ? state.history.filter(item => item.version !== publishedVersion).map(item => ({
-      value: item.version, label: date.format(new Date(item.published_at)) + ' UTC · ' + item.version.slice(0, 8),
+      value: item.version,
+      label: storefrontTitle(previousStorefront(appearance, item.version), names, locale) +
+        ' — ' + date.format(new Date(item.published_at)) + ' UTC · ' + item.version.slice(0, 8),
       review: review('studio-restore', item.version), operation: 'restore' as const,
     })) : []),
   ];
@@ -120,21 +128,22 @@ export default async function StudioProPage({ params, searchParams }: {
       <StudioPreview locale={locale} brand={brand} mediaOrigin={appearance?.media_origin ?? null} design={products === null ? null : design} products={products} />
     </section>
     <StudioRights key={tenant + '/' + (state?.license?.confirmation_expires_at ?? '')} locale={locale}
-      license={state?.license ?? null} observedAt={Date.now()} onPrem={isOnPremInstallation()} />
+      license={state?.license ?? null} observedAt={Date.now()} onPrem={onPrem} />
     <Terms locale={locale} purchase={state?.can_attach_license ? configuredStudioPurchaseUrl() : undefined} />
     <section className="studio-admin-section storefront-policy-overview">
       <h2>{reviewCopy.title}</h2>
-      <PolicyFacts locale={locale} policies={policies} storefront={studioOverview} />
       <p>{reviewCopy.studio}</p>
-      <p>{reviewCopy.copyScope}</p>
-      <div className="storefront-copy-actions">
-        {state?.published && <AppearanceCopyButton settings={state.published} label={reviewCopy.downloadPublished} name="studio-published.json" />}
+      <p>{reviewCopy.studioCopy}</p>
+      <div id="storefront-copies" className="storefront-copy-actions" tabIndex={-1}>
+        {publishedCopy && <AppearanceCopyButton settings={publishedCopy} label={reviewCopy.downloadPublished}
+          name={state?.published ? 'studio-published.json' : 'appearance-published.json'} />}
         {state?.draft && <AppearanceCopyButton settings={state.draft} label={reviewCopy.downloadDraft} name="studio-draft.json" />}
       </div>
+      <PolicyFacts locale={locale} policies={policies} storefront={studioOverview} />
     </section>
     {state?.can_attach_license && publishPermission && studioLinkingEnabled() && !state.can_publish &&
       state.license?.status !== 'display_grace' && state.license?.status !== 'cached_display' &&
-      <StudioLink key={tenant + '/' + locale} tenant={tenant} locale={locale} onPrem={isOnPremInstallation()} />}
+      <StudioLink key={tenant + '/' + locale} tenant={tenant} locale={locale} onPrem={onPrem} />}
     {canWrite && <StudioSuggestion key={tenant + '/' + draftVersion + '/' + publishedVersion}
       tenant={tenant} locale={locale} brand={brand} mediaOrigin={appearance?.media_origin ?? null}
       revision={draftVersion} published={state?.published ?? null} />}
@@ -152,7 +161,7 @@ export default async function StudioProPage({ params, searchParams }: {
       <ActionForm action={changeStudioDesign.bind(null, tenant, 'validate', locale)} submit={copy.validate}>
         <input type="hidden" name="draft_version" value={draftVersion} />
       </ActionForm>
-      {canPublish && <PublicationReview locale={locale} policies={policies}
+      {canPublish && <PublicationReview locale={locale} policies={policies} names={names} copiesHref={copiesHref}
         choices={[{ value: 'publish', label: copy.publish, review: review('studio-publish', null), operation: 'publish' }]}
         action={changeStudioDesign.bind(null, tenant, 'publish', locale)} submit={copy.publish} confirm={copy.confirmPublish}
         draftVersion={state.draft_version} publishedVersion={state.published_version} />}
@@ -160,7 +169,7 @@ export default async function StudioProPage({ params, searchParams }: {
     {state && publishedVersion && restoreChoices.length > 0 &&
       <section className="studio-admin-section studio-publishing" aria-labelledby="studio-restore">
         <h2 id="studio-restore">{copy.restore}</h2>
-        <PublicationReview locale={locale} policies={policies} choices={restoreChoices} chooseLabel={copy.target}
+        <PublicationReview locale={locale} policies={policies} names={names} copiesHref={copiesHref} choices={restoreChoices} chooseLabel={copy.target}
           placeholder={copy.chooseVersion} action={changeStudioDesign.bind(null, tenant, 'restore', locale)}
           submit={copy.restore} confirm={copy.confirmRestore} publishedVersion={state.published_version} />
       </section>}
