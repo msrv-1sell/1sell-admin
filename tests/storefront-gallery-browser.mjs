@@ -21,7 +21,7 @@ const cards = [
   compatibility: id === 'future-layout' ? 'appearance-v2' : 'appearance-v1',
   preset: layout ? { theme: id === 'atelier-paper' ? 'soft' : 'classic', accent, layout } : null,
 }));
-const [starter, atelier, studio] = cards;
+const [starter, atelier, studio, independent] = cards;
 const platform = { core: '0.1.45', connector_api: '1', appearance: 'appearance-v1' };
 const onPrem = process.env.INTEGRATION_ACCESS_MODE === 'on-prem';
 let licensed = false;
@@ -87,7 +87,10 @@ const stub = createServer(async (req, res) => {
       policy(starter.id, starter.version), policy(atelier.id, atelier.version),
       policy(studio.id, '1.0.0', { additional_data: textPair('Старая версия', 'Old Studio version') }),
       policy(studio.id, '1.1.0', { additional_data: textPair('Новая версия', 'Exact new Studio version') }),
-      policy('independent-demo', '1.0.0', { storage: 'external', saas: false }),
+      policy(independent.id, '0.9.0', { storage: 'unknown', saas: false,
+        retention: textPair('Срок хранения 0.9.0 неизвестен', 'Retention for 0.9.0 is unknown'),
+        export_instructions: textPair('Выгрузка 0.9.0 неизвестна', 'Export for 0.9.0 is unknown') }),
+      policy(independent.id, independent.version, { storage: 'external', saas: false }),
     ] });
   }
   const state = () => ({ ...shop, history: shop.history.map(({ version, settings }) => ({ version,
@@ -198,6 +201,9 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
         await visible(starterPreview.and(page.locator(':enabled')));
         await starterPreview.press('Enter');
         await visible(dialog.getByRole('heading', { name: starter.name[locale], exact: true }));
+        const starterPolicy = dialog.getByRole('region', { name: starter.name[locale] + ' · 1.0.0' });
+        await visible(starterPolicy.getByText(locale === 'ru' ? 'Сведения поставщика · 1sell' : 'Information from the publisher · 1sell'));
+        await visible(starterPolicy.getByText(locale === 'ru' ? 'Сведения проверены 1sell' : 'Verified by 1sell', { exact: true }));
         await capture(`hydrated-${locale}-${width}-${scriptDelay}-keyboard`, false);
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
@@ -280,17 +286,54 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await label('Compatible versions only').uncheck();
   await button('Preview · Future Layout').click();
   await visible(dialog.getByText(/version is incompatible/));
+  await visible(dialog.locator('.storefront-review-summary').getByText(/whether data outside 1sell will be kept/));
   assert.equal(await button('Choose for draft').count(), 0);
   await button('Close preview').click();
-  await button('Preview · Independent Demo').click();
-  await visible(dialog.getByText(/Standalone apps cannot be previewed/));
-  await visible(dialog.getByText(/Additional data is held separately/));
-  await visible(dialog.getByText(/Hosting operator, 21 days/));
-  await visible(dialog.getByText(/Download from the operator/));
-  await dialog.getByText('Publisher policy and technical details', { exact: true }).click();
-  await visible(dialog.getByText('External storage', { exact: true }));
-  assert.equal(await button('Choose for draft').count(), 0);
-  await button('Close preview').click();
+  shops.a.published = { ...seed, storefront_id: independent.id, storefront_version: '0.9.0' };
+  for (const { locale, preview, source, unknownPublisher, unknownFields, risk, externalFields, extra, detailsLabel } of [
+    { locale: 'ru', preview: 'Предпросмотр', source: 'Сведения поставщика', unknownPublisher: 'Имя поставщика этой версии неизвестно',
+      unknownFields: ['Срок хранения 0.9.0 неизвестен', 'Выгрузка 0.9.0 неизвестна', 'Неизвестно'],
+      risk: 'Сохранность данных вне 1sell неизвестна. Перед сменой уточните у поставщика, как сделать копию.',
+      externalFields: ['Внешнее хранилище', 'Оператор, 21 день', 'Порядок смены A', 'Скачайте файл у оператора'],
+      extra: 'Тестовые настройки', detailsLabel: 'Подробности декларации' },
+    { locale: 'en', preview: 'Preview', source: 'Information from the publisher', unknownPublisher: 'Publisher name for this version is unknown',
+      unknownFields: ['Retention for 0.9.0 is unknown', 'Export for 0.9.0 is unknown', 'Unknown'],
+      risk: 'It is unknown whether data outside 1sell will be kept. Ask the publisher how to make a copy before switching.',
+      externalFields: ['External storage', 'Hosting operator, 21 days', 'Switch policy A', 'Download from the operator'],
+      extra: 'Fixture settings', detailsLabel: 'Declaration details' },
+  ]) {
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await open(path + '?lang=' + locale);
+      const opener = button(preview + ' · ' + independent.name[locale]);
+      await visible(opener.and(page.locator(':enabled')));
+      await opener.press('Enter');
+      const older = dialog.getByRole('region', { name: independent.name[locale] + ' · 0.9.0' });
+      const current = dialog.getByRole('region', { name: independent.name[locale] + ' · 1.0.0' });
+      await visible(older.getByText(source + ' · ' + unknownPublisher, { exact: true }));
+      for (const field of unknownFields) await visible(older.getByText(field, { exact: true }));
+      await visible(dialog.locator('.storefront-review-summary').getByText(risk, { exact: true }));
+      assert.equal(await dialog.getByText(risk, { exact: true }).count(), 1);
+      await visible(current.getByText(source + ' · ' + independent.publisher, { exact: true }));
+      for (const field of externalFields) {
+        await visible(current.getByText(field, { exact: true }));
+        assert.equal(await current.getByText(field, { exact: true }).count(), 1);
+      }
+      assert.equal(await dialog.locator('.storefront-policy-verified').count(), 0);
+      assert.equal(await dialog.getByRole('button', { name: /Choose for draft|Выбрать для черновика/ }).count(), 0);
+      await withoutOverflow();
+      await current.locator('.storefront-policy-publisher').evaluate(element => element.scrollIntoView({ block: 'center' }));
+      await capture('source-external-' + locale + '-' + width, false);
+      const disclosure = current.locator('summary').filter({ hasText: detailsLabel });
+      await disclosure.press('Enter');
+      await visible(current.getByText(extra, { exact: true }));
+      await disclosure.press('Enter');
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+    }
+  }
+  shops.a.published = seed;
+  await open(path + '?lang=en');
 
   const headline = label('Homepage headline');
   await headline.fill('Новая коллекция');
@@ -346,8 +389,8 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await review('Publish draft');
   const details = page.locator('.storefront-review details').first();
   assert.ok(!(await details.evaluate(element => element.open)));
-  await details.locator('summary').click();
-  await visible(text(/Declared by the publisher/));
+  await visible(page.getByRole('region', { name: 'Atelier Paper · 1.0.0' })
+    .getByText('Information from the publisher · Atelier Demo', { exact: true }));
   await button('Cancel').click();
   assert.equal(publicationCalls, 0);
   await review('Publish draft');
@@ -358,6 +401,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(publicationCalls, 0);
   await open(path + '?lang=en');
   await review('Publish draft');
+  assert.ok(!(await label('I reviewed this version in the preview').isChecked()));
   await details.locator('summary').click();
   await visible(text('Switch policy B'));
   await label('I reviewed this version in the preview').check();
@@ -513,6 +557,8 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await open('/shops/b/appearance?lang=en');
   await button('Preview · Starter Basic').click();
   await visible(text(/storefront policy is currently unavailable/));
+  await visible(dialog.locator('.storefront-review-summary').getByText(/whether data outside 1sell will be kept/));
+  assert.equal(await dialog.locator('.storefront-policy-publisher, .storefront-policy-verified').count(), 0);
   await button('Close preview').click();
   policyMode = 'old';
   catalogMode = 'old';

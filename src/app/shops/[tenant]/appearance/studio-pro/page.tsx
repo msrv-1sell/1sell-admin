@@ -139,7 +139,7 @@ export default async function StudioProPage({ params, searchParams }: {
           name={state?.published ? 'studio-published.json' : 'appearance-published.json'} />}
         {state?.draft && <AppearanceCopyButton settings={state.draft} label={reviewCopy.downloadDraft} name="studio-draft.json" />}
       </div>
-      <PolicyFacts locale={locale} policies={policies} storefront={studioOverview} />
+      <PolicyFacts locale={locale} policies={policies} storefront={studioOverview} names={names} />
     </section>
     {state?.can_attach_license && publishPermission && studioLinkingEnabled() && !state.can_publish &&
       state.license?.status !== 'display_grace' && state.license?.status !== 'cached_display' &&

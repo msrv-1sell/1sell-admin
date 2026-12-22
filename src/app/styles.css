@@ -586,8 +586,11 @@ th[scope="row"] { overflow-wrap: anywhere; }
 .storefront-review-summary p { margin: .22rem 0 0; line-height: 1.45; }
 .storefront-review-summary a { display: inline-block; margin-top: .25rem; }
 .storefront-policy-sources { margin: .6rem 0 0; line-height: 1.42; overflow-wrap: anywhere; }
-.storefront-policy-source { margin-bottom: .45rem; padding: .55rem .7rem; border-inline-start: 2px solid #b9ccdf; }
+.storefront-policy-source { margin-bottom: .45rem; padding: .55rem .7rem; border-inline-start: 3px solid #93aec8;
+  background: #f3f7fa; border-radius: .25rem; }
 .storefront-policy-source p, .storefront-policy-note { margin: 0 0 .35rem; }
+.storefront-policy-publisher { color: #355572; font-weight: 650; }
+.storefront-policy-verified { color: #225d48; font-weight: 650; }
 .storefront-policy-sources dl > div + div, .storefront-policy-declaration dl > div:first-of-type { margin-top: .3rem; }
 .storefront-policy-declaration { margin-top: .55rem; }
 .storefront-policy-declaration summary { cursor: pointer; color: #204e79; font-weight: 650; }

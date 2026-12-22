@@ -1,7 +1,7 @@
 import type { Storefront } from './storefront-catalog';
 import type { PolicyLocale, StorefrontRef } from './storefront-policies';
 
-export type StorefrontNames = Pick<Storefront, 'id' | 'version' | 'name'>[];
+export type StorefrontNames = Pick<Storefront, 'id' | 'version' | 'name' | 'publisher'>[];
 
 export const storefrontReviewCopy = {
   ru: {
@@ -22,10 +22,12 @@ export const storefrontReviewCopy = {
     localCopy: 'Скачайте JSON нужных настроек из кабинета. Медиафайлы сохраните отдельно.',
     studioCopy: 'Скачайте JSON черновика и опубликованного дизайна. На своём сервере сохраните нужные файлы дизайна. Изображения и история в JSON не входят.',
     copies: 'Перейти к копиям оформления',
-    external: 'Дополнительные данные хранятся отдельно. Показ, хранение и удаление зависят от владельца данных или его хостинга.',
-    unknownStorage: 'Место хранения дополнительных данных неизвестно.',
-    policyDetails: 'Политика поставщика и технические сведения',
-    publisher: 'Заявлено поставщиком', verified: 'Сведения проверены 1sell',
+    external: 'Показ, хранение и удаление внешних данных зависят от их владельца или хостинга.',
+    externalCopy: 'Перед сменой проверьте способ выгрузки у поставщика.',
+    unknownStorage: 'Сохранность данных вне 1sell неизвестна. Перед сменой уточните у поставщика, как сделать копию.',
+    policyDetails: 'Подробности декларации',
+    publisher: 'Сведения поставщика', unknownPublisher: 'Имя поставщика этой версии неизвестно',
+    verified: 'Сведения проверены 1sell',
     storageLabel: 'Хранение', storage: { core_only: 'Данные в 1sell (Core)', external: 'Внешнее хранилище', unknown: 'Неизвестно' },
     saas: '1sell SaaS', self_hosted: 'Свой сервер', ai_ready: 'Поддержка ИИ',
     yes: 'Да', no: 'Нет',
@@ -66,10 +68,12 @@ export const storefrontReviewCopy = {
     localCopy: 'Download the settings you need as JSON from the dashboard. Save media files separately.',
     studioCopy: 'Download the draft and published design as JSON. On your own server, save the design files you need. Images and history are excluded.',
     copies: 'Go to appearance copies',
-    external: 'Additional data is held separately. Display, retention and deletion depend on the data owner or hosting provider.',
-    unknownStorage: 'The storage location for additional data is unknown.',
-    policyDetails: 'Publisher policy and technical details',
-    publisher: 'Declared by the publisher', verified: 'Verified by 1sell',
+    external: 'Display, retention and deletion of external data depend on the data owner or hosting provider.',
+    externalCopy: 'Check the publisher’s export instructions before switching.',
+    unknownStorage: 'It is unknown whether data outside 1sell will be kept. Ask the publisher how to make a copy before switching.',
+    policyDetails: 'Declaration details',
+    publisher: 'Information from the publisher', unknownPublisher: 'Publisher name for this version is unknown',
+    verified: 'Verified by 1sell',
     storageLabel: 'Storage', storage: { core_only: 'Data in 1sell (Core)', external: 'External storage', unknown: 'Unknown' },
     saas: '1sell SaaS', self_hosted: 'Self-hosted', ai_ready: 'AI support',
     yes: 'Yes', no: 'No',

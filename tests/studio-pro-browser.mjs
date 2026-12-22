@@ -25,6 +25,8 @@ const atelier = { id: 'atelier-paper', version: '1.0.0', publisher: 'Atelier Dem
   name: { ru: 'Бумажное ателье', en: 'Atelier Paper' }, description: { ru: 'Демо', en: 'Demo' },
   countries: [], languages: ['ru', 'en'], license: 'MIT', kind: 'template', distribution: 'community',
   compatibility: 'appearance-v1', preset: { theme: 'soft', accent: '#9a3412', layout: 'editorial' } };
+const studio = { ...atelier, id: 'studio-pro', publisher: 'Studio Demo', license: 'Commercial', distribution: 'commercial',
+  name: { ru: 'Студия Про', en: 'Studio Pro' } };
 const initialPublication = profile === 'saas' ? { version: crypto.randomUUID(), template: atelier, design: null } : null;
 const oldPublication = { version: crypto.randomUUID(), published_at: '2026-12-20T00:00:00Z' };
 let published = initialPublication;
@@ -91,13 +93,16 @@ const stub = createServer(async (req, res) => {
   });
   if (route === '/appearance/storefront-policies') {
     if (actualPolicies) return json(200, actualPolicies);
-    const pair = { ru: 'Условия Studio 1.0.0', en: 'Studio policy 1.0.0' };
-    return json(200, { schema_version: 1, items: [{ id: 'studio-pro', version: '1.0.0',
+    const policy = ({ id, version }, pair) => ({ id, version,
       saas: true, self_hosted: true, ai_ready: true, verified: false, storage: 'core_only',
       additional_data: pair, on_switch: pair, on_expiry: pair, retention: pair, export_instructions: pair,
-    }] });
+    });
+    return json(200, { schema_version: 1, items: [
+      policy(atelier, { ru: 'Условия Ателье 1.0.0', en: 'Atelier policy 1.0.0' }),
+      policy(studio, { ru: 'Условия Studio 1.0.0', en: 'Studio policy 1.0.0' }),
+    ] });
   }
-  if (route === '/appearance/storefronts') return json(200, { schema_version: 1, items: [atelier] });
+  if (route === '/appearance/storefronts') return json(200, { schema_version: 1, items: [atelier, studio] });
   if (route === '/catalog') return json(200, products[tenant]);
   if (prefix !== '/internal/v1' || !route.startsWith('/studio-design')) return json(404);
   const op = route.slice('/studio-design'.length);
@@ -212,7 +217,7 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
     return;
   }
   if (profile !== 'private') await page.getByRole('link', { name: 'Preview with shop data' }).click();
-  await page.getByRole('heading', { name: 'Studio Pro', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Studio Pro', exact: true, level: 1 }).waitFor();
   await page.getByText('Ceramics for everyday living', { exact: true }).waitFor();
   if (profile === 'private') {
     const preview = page.locator('[data-studio-full-preview]').first();
@@ -348,7 +353,14 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
     await summary.locator('.storefront-review-summary p').filter({ hasText: afterGrace }).waitFor();
     const retention = actualPolicies?.items.find(item => item.id === 'studio-pro' && item.version === '1.0.0')?.retention[locale]
       ?? (locale === 'ru' ? 'Условия Studio 1.0.0' : 'Studio policy 1.0.0');
-    await summary.getByText(retention, { exact: true }).first().waitFor();
+    const publisherLabel = locale === 'ru' ? 'Сведения поставщика' : 'Information from the publisher';
+    const studioPolicy = summary.getByRole('region', { name: after });
+    await studioPolicy.getByText(retention, { exact: true }).waitFor();
+    await studioPolicy.getByText(publisherLabel + ' · Studio Demo', { exact: true }).waitFor();
+    assert.equal(await studioPolicy.locator('.storefront-policy-verified').count(), 0);
+    const atelierPolicy = summary.getByRole('region', { name: before });
+    await atelierPolicy.getByText(publisherLabel + ' · Atelier Demo', { exact: true }).waitFor();
+    assert.equal(await atelierPolicy.locator('.storefront-policy-verified').count(), 0);
     assert.ok(await summary.locator('details').evaluateAll(nodes => nodes.every(node => !node.open)));
     for (const [width, height] of [[390, 844], [1440, 900]]) {
       await page.setViewportSize({ width, height });
@@ -363,6 +375,8 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
       });
       assert.ok(firstScreen, 'The names, key risks and copies should fit on the first screen at ' + width + ' ' + locale);
       await capture('atelier-to-studio-' + locale + '-' + width);
+      await summary.locator('.storefront-policy-sources').evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await capture('atelier-to-studio-sources-' + locale + '-' + width);
     }
     await button(locale === 'ru' ? 'Отменить' : 'Cancel').click();
     assert.ok(calls.every(call => call.op !== '/publish'));

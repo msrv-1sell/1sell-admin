@@ -17,7 +17,7 @@ function isStudio(ref: StorefrontRef) {
 function visiblePolicyFields(policy: StorefrontPolicy): PolicyField[] {
   return policy.storage === 'core_only'
     ? (policy.id === 'studio-pro' ? ['retention'] : ['on_expiry', 'retention'])
-    : ['on_switch', 'on_expiry', 'retention', 'export_instructions'];
+    : ['on_switch', 'retention', 'on_expiry', 'export_instructions'];
 }
 
 function PolicyDeclaration({ locale, policy, title }: {
@@ -27,9 +27,7 @@ function PolicyDeclaration({ locale, policy, title }: {
   const visible = new Set(visiblePolicyFields(policy));
   return <details className="storefront-policy-declaration">
     <summary aria-label={copy.policyDetails + ' · ' + title}>{copy.policyDetails}</summary>
-    <p>{policy.verified ? copy.verified : copy.publisher} · <span lang="en">{policy.id}</span></p>
     <dl>
-      <dt>{copy.storageLabel}</dt><dd>{copy.storage[policy.storage]}</dd>
       {(['saas', 'self_hosted', 'ai_ready'] as const).map(field => <div key={field}>
         <dt>{copy[field]}</dt><dd>{policy[field] ? copy.yes : copy.no}</dd>
       </div>)}
@@ -40,8 +38,8 @@ function PolicyDeclaration({ locale, policy, title }: {
   </details>;
 }
 
-function DisclosedPolicies({ locale, policies, refs, names, summary = false }: {
-  locale: PolicyLocale; policies: readonly StorefrontPolicy[] | null; refs: StorefrontRef[]; names: StorefrontNames; summary?: boolean;
+function DisclosedPolicies({ locale, policies, refs, names }: {
+  locale: PolicyLocale; policies: readonly StorefrontPolicy[] | null; refs: StorefrontRef[]; names: StorefrontNames;
 }) {
   const copy = storefrontReviewCopy[locale];
   return <div className="storefront-policy-sources">
@@ -52,22 +50,27 @@ function DisclosedPolicies({ locale, policies, refs, names, summary = false }: {
       if (!policy) return <p className="storefront-policy-note" key={storefrontRefKey(ref)}>
         <strong>{title}. </strong>{policies === null ? copy.policyUnavailable : copy.unknown}
       </p>;
-      return <div key={storefrontRefKey(ref)} className="storefront-policy-source">
+      const publisher = names.find(item => item.id === policy.id && item.version === policy.version)?.publisher;
+      return <section key={storefrontRefKey(ref)} className="storefront-policy-source" aria-label={title}>
         <p><strong>{title}</strong></p>
-        <dl>{visiblePolicyFields(policy).filter(field => !summary || policy.storage === 'core_only' || field === 'on_expiry')
-          .map(field => <div key={field}>
-          <dt>{copy.fields[field]}</dt><dd>{policy[field][locale]}</dd>
-        </div>)}</dl>
+        <p className="storefront-policy-publisher">{copy.publisher} · {publisher ?? copy.unknownPublisher}</p>
+        {policy.verified && <p className="storefront-policy-verified">{copy.verified}</p>}
+        <dl>
+          <div><dt>{copy.storageLabel}</dt><dd>{copy.storage[policy.storage]}</dd></div>
+          {visiblePolicyFields(policy).map(field => <div key={field}>
+            <dt>{copy.fields[field]}</dt><dd>{policy[field][locale]}</dd>
+          </div>)}
+        </dl>
         <PolicyDeclaration locale={locale} policy={policy} title={title} />
-      </div>;
+      </section>;
     })}
   </div>;
 }
 
-export function PolicyFacts({ locale, policies, storefront }: {
-  locale: PolicyLocale; policies: readonly StorefrontPolicy[] | null; storefront: StorefrontRef;
+export function PolicyFacts({ locale, policies, storefront, names }: {
+  locale: PolicyLocale; policies: readonly StorefrontPolicy[] | null; storefront: StorefrontRef; names: StorefrontNames;
 }) {
-  return <DisclosedPolicies locale={locale} policies={policies} refs={[storefront]} names={[]} />;
+  return <DisclosedPolicies locale={locale} policies={policies} refs={[storefront]} names={names} />;
 }
 
 export function StorefrontConsequences({ locale, policies, from, to, names = [], operation, focus, copiesHref }: {
@@ -86,8 +89,7 @@ export function StorefrontConsequences({ locale, policies, from, to, names = [],
   const refs = same || (from.kind === 'unknown' && to.kind === 'unknown') ? [from] : [from, to];
   const studio = refs.some(isStudio);
   const disclosures = refs.map(ref => ({ ref, policy: policyFor(policies, ref) }));
-  const outsideCore = disclosures.flatMap(({ ref, policy }) => policy && policy.storage !== 'core_only' ? [{ ref, policy }] : []);
-  const external = outsideCore.some(({ policy }) => policy.storage === 'external');
+  const external = disclosures.some(({ policy }) => policy?.storage === 'external');
   const unknown = disclosures.some(({ ref, policy }) => ref.kind !== 'standard' && (!policy || policy.storage === 'unknown'));
   const allExternal = disclosures.every(({ policy }) => policy?.storage === 'external');
 
@@ -105,20 +107,14 @@ export function StorefrontConsequences({ locale, policies, from, to, names = [],
         {studio && <><p>{copy.studio}</p><p>{copy.studioRefund}</p></>}
         {external && <p>{copy.external}</p>}
         {unknown && <p>{copy.unknownStorage}</p>}
-        {outsideCore.map(({ ref, policy }) => <div key={storefrontRefKey(ref)}>
-          <p><strong>{storefrontTitle(ref, names, locale)}. </strong>{policy.retention[locale]}</p>
-          <p>{policy.on_switch[locale]}</p>
-        </div>)}
       </dd></div>
       <div><dt>{copy.save}</dt><dd>
         {!allExternal && <p>{studio ? copy.studioCopy : copy.localCopy}</p>}
-        {outsideCore.map(({ ref, policy }) => <p key={storefrontRefKey(ref)}>
-          <strong>{storefrontTitle(ref, names, locale)}. </strong>{policy.export_instructions[locale]}
-        </p>)}
+        {external && !unknown && <p>{copy.externalCopy}</p>}
         {copiesHref && <a href={copiesHref}>{copy.copies}</a>}
       </dd></div>
     </dl>
-    <DisclosedPolicies locale={locale} policies={policies} refs={refs} names={names} summary />
+    <DisclosedPolicies locale={locale} policies={policies} refs={refs} names={names} />
   </div>;
 }
 
