@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type FormEvent, type MouseEvent } from 'react';
 import { sameStoreImage, StudioStorefront, type StudioAdapter, type StudioRoute } from '@1sell/studio-pro';
-import '@1sell/studio-pro/styles.css';
+import sheet from './studio-preview-style';
 import { StudioSummaryPreview, type StudioPreviewProps } from './studio-preview-summary';
 
 export type { StudioBrand } from './studio-preview-summary';
@@ -61,6 +61,7 @@ export function StudioPreview(props: StudioPreviewProps) {
   if (!design || !products?.length) return <StudioSummaryPreview {...props} />;
   const logo = trustedOrigin ? sameStoreImage(brand.logo, trustedOrigin) : null;
   return <div onClickCapture={navigate} onSubmitCapture={search} data-studio-full-preview>
+    <style data-studio-preview-sheet>{sheet}</style>
     <StudioStorefront brand={brand.name} logo={logo ? { src: logo } : null} design={design} adapter={adapter} route={route} language={language}
       onLanguageChange={setLanguage} mode="preview" previewMediaOrigin={trustedOrigin} />
   </div>;

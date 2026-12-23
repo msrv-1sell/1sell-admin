@@ -1,0 +1,28 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { StudioSummaryPreview, type StudioPreviewProps } from './studio-preview-summary';
+
+export type { StudioBrand } from './studio-preview-summary';
+
+type PrivatePreview = typeof import('./studio-preview-private').StudioPreview;
+
+function SelectedPreview(props: StudioPreviewProps) {
+  const [Preview, setPreview] = useState<PrivatePreview | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    import('./studio-preview-private').then(
+      module => { if (mounted) setPreview(() => module.StudioPreview); },
+      () => { /* Keep the summary when the private chunk cannot be loaded. */ },
+    );
+    return () => { mounted = false; };
+  }, []);
+
+  return Preview ? <Preview {...props} /> : <StudioSummaryPreview {...props} />;
+}
+
+export function StudioPreview(props: StudioPreviewProps) {
+  if (!props.design || !props.products?.length) return <StudioSummaryPreview {...props} />;
+  return <SelectedPreview {...props} />;
+}
