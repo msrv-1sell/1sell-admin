@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { checkAccess, CoreError, internalCoreResponse, sellerToken, shopApi } from './core';
+import { isOnPremInstallation } from './installation-mode';
 import { readStudioDesign, studioProducts, type StudioDesign } from './studio-design';
 import { readStudioState, studioPurchaseUrl, studioRecord } from './studio-pro-data';
 
@@ -33,7 +34,7 @@ export async function studioRequest(tenant: string, token: string, endpoint = ''
 
 export async function readStudioWorkspace(tenant: string, token: string) {
   try {
-    return { state: readStudioState(await studioRequest(tenant, token)), denied: false };
+    return { state: readStudioState(await studioRequest(tenant, token), isOnPremInstallation()), denied: false };
   } catch (error) {
     return { denied: error instanceof CoreError && (error.status === 401 || error.status === 403) };
   }

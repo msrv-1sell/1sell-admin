@@ -8,7 +8,7 @@ import { sellerLanguage, sellerLanguagePath, type SellerLanguage } from '../../.
 import { studioProducts } from '../../../../studio-design';
 import { changeStudioDesign } from '../../../../studio-pro-actions';
 import { studioProCopy } from '../../../../studio-pro-copy';
-import { studioRecord, studioMediaUrl } from '../../../../studio-pro-data';
+import { canRestoreStudioRevision, studioMediaUrl, studioPublishRelease, studioRecord } from '../../../../studio-pro-data';
 import { configuredStudioPurchaseUrl, studioLinkingEnabled, previewStudioBaseline, previewStudioDraft, readStudioWorkspace, studioOwner, studioProEnabled, studioRequest } from '../../../../studio-pro-server';
 import { StudioPreview } from './studio-preview';
 import { StudioTask } from './studio-task';
@@ -88,13 +88,20 @@ export default async function StudioProPage({ params, searchParams }: {
   const canWrite = Boolean(state && access.operations.includes('appearance.write'));
   const publishPermission = access.operations.includes('appearance.publish');
   const revisionsMatch = !!state && !!appearance && state.published_version === appearance.published_version;
-  const canPublish = revisionsMatch && state?.can_publish === true && publishPermission;
+  const publishRelease = state && revisionsMatch && publishPermission ? studioPublishRelease(state) : null;
   const canRestoreStandard = revisionsMatch && state?.can_restore_standard === true && publishPermission;
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 
-  const studioRef = exactStorefront('studio-pro', state?.license?.version);
-  const studioOverview = studioRef.kind === 'unknown' && appearance?.published?.storefront_id === 'studio-pro'
-    ? storefrontRef(appearance.published) : studioRef;
+  const currentPublication = storefrontRef(appearance?.published);
+  const publishedRelease = currentPublication.kind === 'versioned' && currentPublication.id === 'studio-pro' ? currentPublication.version : null;
+  const publishedLicense = state?.release ? state.release.publishedLicense : state?.license;
+  const license = publishedRelease
+    ? (publishedLicense?.version === publishedRelease ? publishedLicense : null)
+    : state?.license ?? null;
+  const latestRelease = state?.release?.current ?? null;
+  const latestLicense = state?.license?.version === latestRelease ? state.license : null;
+  const studioRef = exactStorefront('studio-pro', publishRelease);
+  const studioOverview = exactStorefront('studio-pro', publishedRelease ?? license?.version ?? latestRelease);
   const review = (operation: 'studio-publish' | 'studio-restore', target: string | null) => storefrontReview(
     tenant, operation, policies, publishedStorefront(appearance),
     operation === 'studio-publish' ? studioRef : previousStorefront(appearance, target),
@@ -103,12 +110,16 @@ export default async function StudioProPage({ params, searchParams }: {
   const restoreChoices = [
     ...(canRestoreStandard ? [{ value: 'default', label: reviewCopy.standard, review: review('studio-restore', null),
       operation: 'reset' as const }] : []),
-    ...(canPublish && state ? state.history.filter(item => item.version !== publishedVersion).map(item => ({
-      value: item.version,
-      label: storefrontTitle(previousStorefront(appearance, item.version), names, locale) +
-        ' — ' + date.format(new Date(item.published_at)) + ' UTC · ' + item.version.slice(0, 8),
-      review: review('studio-restore', item.version), operation: 'restore' as const,
-    })) : []),
+    ...(revisionsMatch && publishPermission && state ? state.history.filter(item => item.version !== publishedVersion).map(item => {
+      const target = previousStorefront(appearance, item.version);
+      const disabled = !canRestoreStudioRevision(state, item.version, target);
+      return {
+        value: item.version,
+        label: storefrontTitle(target, names, locale) + ' — ' + date.format(new Date(item.published_at)) +
+          ' UTC · ' + item.version.slice(0, 8) + (disabled ? ' · ' + copy.restoreUnavailable : ''),
+        review: review('studio-restore', item.version), operation: 'restore' as const, disabled,
+      };
+    }) : []),
   ];
 
   return <main className="appearance-page studio-pro" lang={locale}>
@@ -127,8 +138,9 @@ export default async function StudioProPage({ params, searchParams }: {
       <p>{copy.previewNote}</p>
       <StudioPreview locale={locale} brand={brand} mediaOrigin={appearance?.media_origin ?? null} design={products === null ? null : design} products={products} />
     </section>
-    <StudioRights key={tenant + '/' + (state?.license?.confirmation_expires_at ?? '')} locale={locale}
-      license={state?.license ?? null} observedAt={Date.now()} onPrem={onPrem} />
+    <StudioRights key={tenant + '/' + (license?.confirmation_expires_at ?? '')} locale={locale}
+      license={license} publishedRelease={publishedRelease} latestRelease={latestRelease} latestLicense={latestLicense}
+      observedAt={Date.now()} onPrem={onPrem} />
     <Terms locale={locale} purchase={state?.can_attach_license ? configuredStudioPurchaseUrl() : undefined} />
     <section className="studio-admin-section storefront-policy-overview">
       <h2>{reviewCopy.title}</h2>
@@ -161,10 +173,11 @@ export default async function StudioProPage({ params, searchParams }: {
       <ActionForm action={changeStudioDesign.bind(null, tenant, 'validate', locale)} submit={copy.validate}>
         <input type="hidden" name="draft_version" value={draftVersion} />
       </ActionForm>
-      {canPublish && <PublicationReview locale={locale} policies={policies} names={names} copiesHref={copiesHref}
+      {publishRelease && <><p>{copy.publishVersion} <strong>{publishRelease}</strong>.</p>
+        <PublicationReview locale={locale} policies={policies} names={names} copiesHref={copiesHref}
         choices={[{ value: 'publish', label: copy.publish, review: review('studio-publish', null), operation: 'publish' }]}
         action={changeStudioDesign.bind(null, tenant, 'publish', locale)} submit={copy.publish} confirm={copy.confirmPublish}
-        draftVersion={state.draft_version} publishedVersion={state.published_version} />}
+        draftVersion={state.draft_version} publishedVersion={state.published_version} /></>}
     </section>}
     {state && publishedVersion && restoreChoices.length > 0 &&
       <section className="studio-admin-section studio-publishing" aria-labelledby="studio-restore">

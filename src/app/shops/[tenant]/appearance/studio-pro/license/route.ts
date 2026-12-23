@@ -12,15 +12,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ ten
     requireSellerJsonOrigin(request);
     const { tenant } = await params;
     const { token } = await studioOwner(tenant, 'appearance.publish');
+    const onPrem = isOnPremInstallation();
     const change = studioRecord(await readSellerJson(request));
-    const before = readStudioState(await studioRequest(tenant, token));
+    const before = readStudioState(await studioRequest(tenant, token), onPrem);
     if (!before?.can_attach_license) throw new CoreError(404);
     if (change?.operation === 'start' && Object.keys(change).length === 1) {
       if (before.can_publish || before.license?.status === 'display_grace' || before.license?.status === 'cached_display') {
         throw new CoreError(409);
       }
       const result = await studioRequest(tenant, token, '/license/start', 'POST');
-      const assignment = readStudioAssignment(result, isOnPremInstallation(), Date.now());
+      const assignment = readStudioAssignment(result, onPrem, Date.now());
       if (!assignment) throw new CoreError(502);
       return Response.json(assignment, { status: 201, headers });
     }
@@ -28,7 +29,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ten
         change.confirmed !== true || Object.keys(change).length !== 3) throw new CoreError(422);
     const result = readStudioState(await studioRequest(tenant, token, '/license/confirm', 'POST', {
       assignment_id: change.assignment_id,
-    }));
+    }), onPrem);
     if (result?.license?.status !== 'confirmed') throw new CoreError(409);
     return Response.json({ confirmed: true }, { headers });
   } catch (error) {

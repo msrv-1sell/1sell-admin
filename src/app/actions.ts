@@ -16,6 +16,8 @@ import { isOnPremInstallation } from './installation-mode';
 import { storefrontSelection, type AppearanceLocale } from './storefront-catalog';
 import { storefrontRef, storefrontRefKey } from './storefront-policies';
 import { previousStorefront, publishedStorefront, readStorefrontPolicies, requireStorefrontReview, storefrontReview } from './storefront-review-server';
+import { studioProCopy } from './studio-pro-copy';
+import { studioProEnabled } from './studio-pro-server';
 import { parseSyncFilters, selectSyncDetail, syncFilterNames } from './sync-detail-data';
 import { accessCookie, checkAccess, core, coreResponse, CoreError, failure, loginExistingSeller, requestExistingSellerLoginCode, seller, sellerOnboarding, sellerToken, shopApi, shopHref, type Shop, type CatalogGallery, type CatalogSpecifications } from './core';
 import { checkLegalOnboarding, readSellerRestriction, sellerLegalPolicy } from './seller-onboarding-legal';
@@ -188,6 +190,9 @@ export async function changeAppearance(tenant: string, operation: 'draft' | 'ima
       if (target && !state.history.some(item => item.version === target)) throw new CoreError(409);
       const from = publishedStorefront(state);
       const to = operation === 'publish' ? storefrontRef(state.draft) : previousStorefront(state, target);
+      if (target && studioProEnabled() && state.history.some(item => item.version === target && item.storefront_id === 'studio-pro')) {
+        return { message: studioProCopy[locale].restoreInStudio };
+      }
       requireStorefrontReview(data, storefrontReview(tenant, operation, policies, from, to,
         state.draft_version, state.published_version, target));
       const body = operation === 'publish'

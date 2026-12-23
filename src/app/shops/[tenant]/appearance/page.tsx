@@ -57,7 +57,8 @@ export default async function AppearancePage({ params, searchParams }: {
   </main>;
 
   const { state, catalog, policies, name, canWrite, canPublish, canSuggest, owner, installedAppearance, studioEnrollmentHref } = editor;
-  const studioEditorHref = owner && studioProEnabled() ? href + '/appearance/studio-pro?lang=' + locale : undefined;
+  const studioEnabled = studioProEnabled();
+  const studioEditorHref = owner && studioEnabled ? href + '/appearance/studio-pro?lang=' + locale : undefined;
   const setup = owner ? requestedSetupStep(query.setup) : undefined;
   const items = catalog.state === 'ready' ? catalog.items : [];
   const draftCard = state.draft ? selectedStorefront(items, state.draft) : undefined;
@@ -68,6 +69,8 @@ export default async function AppearancePage({ params, searchParams }: {
     (!publishedCard || !canSelectStorefront(publishedCard, installedAppearance));
   const published = publishedStorefront(state);
   const studioPublished = state.published?.storefront_id === 'studio-pro';
+  const pastPublications = state.history.filter(item => item.version !== state.published_version);
+  const studioHistory = studioEnabled && pastPublications.some(item => item.storefront_id === 'studio-pro');
   const draft = storefrontRef(state.draft ?? state.published);
   const draftReviews = Object.fromEntries([standardStorefront, ...items.map(item => exactStorefront(item.id, item.version))]
     .map(to => [storefrontRefKey(to), storefrontReview(tenant, 'draft', policies, draft, to,
@@ -78,7 +81,7 @@ export default async function AppearancePage({ params, searchParams }: {
   );
   const restoreChoices = [
     { value: 'default', label: copy.defaultVersion, review: publicationReview(null, 'restore'), operation: 'reset' as const },
-    ...state.history.filter(item => item.version !== state.published_version).map(item => ({
+    ...pastPublications.filter(item => !studioEnabled || item.storefront_id !== 'studio-pro').map(item => ({
       value: item.version,
       label: storefrontTitle(previousStorefront(state, item.version), items, locale) +
         ' — ' + date.format(new Date(item.published_at)) + ' UTC · ' + item.version.slice(0, 8),
@@ -115,6 +118,8 @@ export default async function AppearancePage({ params, searchParams }: {
         {publishedCard && !unavailablePublished && <> <strong>{publishedCard.name[locale]}</strong></>}</p>
       {studioPublished && studioEditorHref &&
         <p><Link href={studioEditorHref}>{storefrontReviewCopy[locale].studioEditor}</Link></p>}
+      {canPublish && studioHistory && studioEditorHref &&
+        <p><Link href={studioEditorHref + '#studio-restore'} prefetch={false}>{studioProCopy[locale].restoreInStudio}</Link></p>}
       {unavailablePublished && !(studioPublished && studioEditorHref) && (onPrem || (state.published?.storefront_id === 'studio-pro' && enrollmentProductEnabled('storefront.studio-pro'))) &&
         <p role="status">{copy.publishedFallback}</p>}
       {canPublish && unavailableDraft && <p>{copy.unavailableSelection}</p>}

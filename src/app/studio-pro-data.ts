@@ -1,4 +1,5 @@
 import { readStudioDesign, type StudioDesign } from './studio-design';
+import { historyStorefront, storefrontRefKey, type StorefrontRef } from './storefront-policies';
 import { isUtcWireDate } from './utc-wire-date';
 
 export type StudioState = {
@@ -6,11 +7,12 @@ export type StudioState = {
   draft: StudioDesign | null;
   published_version: string | null;
   published: StudioDesign | null;
-  history: { version: string; published_at: string }[];
+  history: { version: string; published_at: string; storefront: StorefrontRef; can_restore?: boolean }[];
   can_publish: boolean;
   can_restore_standard: boolean;
   can_attach_license: boolean;
   license: StudioLicense | null;
+  release?: { current: string | null; publish: string | null; publishedLicense: StudioLicense | null };
 };
 
 export function studioRecord(value: unknown): Record<string, unknown> | undefined {
@@ -21,7 +23,7 @@ export function studioVersion(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value) && value.length === 36;
 }
 
-export function readStudioState(value: unknown): StudioState | undefined {
+export function readStudioState(value: unknown, onPrem = false): StudioState | undefined {
   const state = studioRecord(value);
   if (!state || !(state.draft_version === null || studioVersion(state.draft_version)) ||
       !(state.published_version === null || studioVersion(state.published_version)) ||
@@ -33,11 +35,35 @@ export function readStudioState(value: unknown): StudioState | undefined {
   const history = state.history.flatMap(item => {
     const row = studioRecord(item);
     return row && studioVersion(row.version) && isUtcWireDate(row.published_at)
-      ? [{ version: row.version, published_at: row.published_at }] : [];
+      ? [{ version: row.version, published_at: row.published_at, storefront: historyStorefront(row),
+        ...(Object.hasOwn(row, 'can_restore') && { can_restore: row.can_restore === true }) }] : [];
   });
+  const release = ['current_release_version', 'publish_release_version', 'published_license'].some(key => Object.hasOwn(state, key))
+    ? { current: studioReleaseVersion(state.current_release_version), publish: studioReleaseVersion(state.publish_release_version),
+      publishedLicense: readStudioLicense(state.published_license, onPrem) } : undefined;
   return { draft_version: state.draft_version, draft, published_version: state.published_version,
     published, history, can_publish: state.can_publish, can_restore_standard: state.can_restore_standard === true,
-    can_attach_license: state.can_attach_license === true, license: readStudioLicense(state.license) };
+    can_attach_license: state.can_attach_license === true, license: readStudioLicense(state.license, onPrem), release };
+}
+
+export function canRestoreStudioRevision(state: StudioState, version: string, storefront: StorefrontRef) {
+  const rows = state.history.filter(row => row.version === version);
+  if (rows.length !== 1 || version === state.published_version) return false;
+  if (storefront.kind === 'unknown') return false;
+  const [row] = rows;
+  if (state.release || row.can_restore !== undefined) {
+    return row.can_restore === true && storefrontRefKey(row.storefront) === storefrontRefKey(storefront);
+  }
+  return state.can_publish && (storefront.kind !== 'versioned' || storefront.id !== 'studio-pro' ||
+    (state.license?.publish_allowed === true && state.license.version === storefront.version));
+}
+
+export function studioPublishRelease(state: StudioState) {
+  if (!state.can_publish) return null;
+  const version = state.release ? state.release.publish : state.license?.version;
+  const licensed = [state.license, state.release?.publishedLicense].some(license =>
+    license?.version === version && license?.publish_allowed === true);
+  return licensed ? version ?? null : null;
 }
 
 export const studioFields = ['preset', 'typography', 'motion', 'accent', 'hero', 'catalog', 'collections', 'banner', 'product'] as const;
@@ -76,6 +102,7 @@ export type StudioLicense = {
   updates_until: string | null;
   confirmation_expires_at: string | null;
   version: string;
+  source?: 'continuity';
 };
 
 function isLicenseStatus(value: unknown): value is LicenseStatus {
@@ -86,22 +113,27 @@ function optionalDate(value: unknown): value is string | null {
   return value === null || isUtcWireDate(value);
 }
 
-function readStudioLicense(value: unknown): StudioLicense | null {
+function studioReleaseVersion(value: unknown) {
+  return typeof value === 'string' && /^(?:0|[1-9][0-9]{0,8})(?:[.](?:0|[1-9][0-9]{0,8})){2}$/.test(value) ? value : null;
+}
+
+function readStudioLicense(value: unknown, onPrem: boolean): StudioLicense | null {
   const item = studioRecord(value);
   if (!item) return null;
   const { status, kind, display_allowed, publish_allowed, access_ends_at, display_until, updates_until,
-    confirmation_expires_at, version } = item;
+    confirmation_expires_at, source } = item;
+  const version = studioReleaseVersion(item.version);
+  const continuity = source === 'continuity';
   if (!isLicenseStatus(status) || (kind !== 'term' && kind !== 'perpetual') ||
       typeof display_allowed !== 'boolean' || typeof publish_allowed !== 'boolean' ||
       !optionalDate(access_ends_at) || !optionalDate(display_until) || !optionalDate(updates_until) ||
-      !optionalDate(confirmation_expires_at) || typeof version !== 'string' ||
-      !/^(?:0|[1-9][0-9]{0,8})(?:[.](?:0|[1-9][0-9]{0,8})){2}$/.test(version) ||
-      version.trim() !== version ||
+      !optionalDate(confirmation_expires_at) || version === null ||
       (kind === 'term' ? (!access_ends_at || !display_until) : (access_ends_at !== null || display_until !== null)) ||
-      ((display_allowed || publish_allowed) && !confirmation_expires_at) ||
+      (continuity ? (!onPrem || kind !== 'perpetual' || status !== 'confirmed' || !display_allowed || !publish_allowed ||
+        confirmation_expires_at !== null || updates_until !== null) : ((display_allowed || publish_allowed) && !confirmation_expires_at)) ||
       (publish_allowed && status !== 'confirmed')) return null;
   return { status, kind, display_allowed, publish_allowed, access_ends_at, display_until, updates_until,
-    confirmation_expires_at, version };
+    confirmation_expires_at, version, ...(continuity && { source: 'continuity' }) };
 }
 
 export function shownStudioStatus(license: StudioLicense | null, now: number): LicenseStatus | 'publish_only' {

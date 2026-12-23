@@ -7,6 +7,7 @@ import { reverseKeys, studioDesign } from './studio-pro-fixture.mjs';
 
 const profile = process.argv[2] ?? 'saas';
 const visualDir = process.argv[3];
+const releaseHistory = process.env.STUDIO_RELEASE_HISTORY_TEST === '1';
 const actualPolicies = process.env.STUDIO_POLICY_FIXTURE
   ? JSON.parse(await readFile(process.env.STUDIO_POLICY_FIXTURE, 'utf8')) : undefined;
 assert.ok(['saas', 'off', 'on-prem', 'private'].includes(profile));
@@ -25,7 +26,7 @@ const atelier = { id: 'atelier-paper', version: '1.0.0', publisher: 'Atelier Dem
   name: { ru: 'Бумажное ателье', en: 'Atelier Paper' }, description: { ru: 'Демо', en: 'Demo' },
   countries: [], languages: ['ru', 'en'], license: 'MIT', kind: 'template', distribution: 'community',
   compatibility: 'appearance-v1', preset: { theme: 'soft', accent: '#9a3412', layout: 'editorial' } };
-const studio = { ...atelier, id: 'studio-pro', publisher: 'Studio Demo', license: 'Commercial', distribution: 'commercial',
+const studio = { ...atelier, id: 'studio-pro', publisher: 'ООО «Манжела»', license: 'Commercial', distribution: 'commercial',
   name: { ru: 'Студия Про', en: 'Studio Pro' } };
 const initialPublication = profile === 'saas' ? { version: crypto.randomUUID(), template: atelier, design: null } : null;
 const oldPublication = { version: crypto.randomUUID(), published_at: '2026-12-20T00:00:00Z' };
@@ -38,6 +39,11 @@ let licenseStatus = profile === 'saas' ? 'confirmed' : 'unavailable';
 let annualLicense = false;
 let registration;
 let mediaOrigin = null;
+let historyMode = 'online';
+let ownerChanged = false;
+const unavailableRevision = { version: crypto.randomUUID(), design: studioDesign, release: '2.3.0' };
+const archivedRevisions = [];
+const history = () => releaseHistory ? [published, ...archivedRevisions, unavailableRevision] : [published, prior];
 const deadline = offset => new Date(Date.now() + offset).toISOString();
 const license = () => licenseStatus === 'unavailable' ? null : {
   status: licenseStatus, kind: licenseStatus === 'display_grace' || annualLicense ? 'term' : 'perpetual',
@@ -52,15 +58,30 @@ const permissions = () => ['appearance.read', 'catalog.read', ...(ownerCanWrite 
 const shops = { a: 'Мастерская А', b: 'Мастерская Б' };
 const defaultAppearance = { theme: 'classic', accent: '#2563eb', brand: null, headline: null, description: null,
   logo_url: null, cover_url: null, navigation: [] };
+const releaseWire = () => {
+  const revoked = historyMode === 'revoked';
+  const continuity = historyMode === 'continuity';
+  const proved = { ...license(), version: '2.4.0', status: revoked ? 'revoked' : 'confirmed',
+    display_allowed: !revoked, publish_allowed: !revoked, ...(continuity && {
+      source: 'continuity', confirmation_expires_at: null, updates_until: null,
+    }) };
+  if (historyMode === 'legacy') return { license: null, can_publish: false };
+  const canPublish = Boolean(!revoked && published?.design);
+  return { license: null, can_publish: canPublish,
+    current_release_version: '2.5.0', publish_release_version: canPublish ? '2.4.0' : null,
+    published_license: published?.design ? proved : null };
+};
 const fixtureState = () => ({ draft_version: draft?.version ?? null, draft: draft?.design ?? null,
   published_version: published?.version ?? null, published: published?.design ?? null,
-  history: [...[published, prior].filter(Boolean).map(({ version, design, template }) => ({ version, published_at: '2026-12-22T00:00:00Z',
+  history: [...history().filter(Boolean).map(({ version, design, template, release }) => ({ version, published_at: '2026-12-22T00:00:00Z',
     storefront_id: design ? 'studio-pro' : template?.id ?? null,
-    storefront_version: design ? '1.0.0' : template?.version ?? null,
+    storefront_version: design ? release ?? '1.0.0' : template?.version ?? null,
+    ...(releaseHistory && historyMode !== 'legacy' && { can_restore: release === '2.4.0' && historyMode !== 'revoked' }),
   })), oldPublication],
   can_publish: ownerCanWrite && licenseStatus !== 'display_grace' && licenseStatus !== 'revoked' &&
     (profile !== 'on-prem' || licenseStatus === 'confirmed'),
-  can_restore_standard: Boolean(published), can_attach_license: profile === 'on-prem', license: license() });
+  can_restore_standard: Boolean(published), can_attach_license: profile === 'on-prem', license: license(),
+  ...(releaseHistory && releaseWire()) });
 const allProducts = design => new Set([design.hero.product_id, ...design.catalog.featured_product_ids,
   ...design.collections.flatMap(group => group.product_ids)]);
 const suggested = { ...studioDesign, hero: { ...studioDesign.hero,
@@ -78,7 +99,7 @@ const stub = createServer(async (req, res) => {
   const session = req.headers.authorization;
   const staff = session === 'Bearer staff-a';
   const owner = session === 'Bearer owner';
-  if (!owner && (!staff || tenant !== 'a')) return json(403);
+  if (ownerChanged || (!owner && (!staff || tenant !== 'a'))) return json(403);
   if (route === '/access') {
     const operation = url.searchParams.get('operation');
     if (operation && !permissions().includes(operation)) return json(403);
@@ -87,7 +108,7 @@ const stub = createServer(async (req, res) => {
   if (route === '/appearance') return json(200, {
     ...(tenant === 'a' ? fixtureState() : { published_version: null, history: [] }),
     published: tenant === 'a' && published ? { ...defaultAppearance, storefront_id: published.design ? 'studio-pro' : published.template?.id ?? null,
-      storefront_version: published.design ? '1.0.0' : published.template?.version ?? null } : null,
+      storefront_version: published.design ? published.release ?? '1.0.0' : published.template?.version ?? null } : null,
     draft: mediaOrigin ? { ...defaultAppearance, brand: shops[tenant], logo_url: '/media/owner-logo.png' } : null,
     media_origin: mediaOrigin,
   });
@@ -156,15 +177,19 @@ const stub = createServer(async (req, res) => {
   }
   if (op === '/publish') {
     if (body.draft_version !== draft?.version || !draft) return json(409);
+    if (releaseHistory && (historyMode === 'revoked' || body.expected_storefront_version !== '2.4.0')) return json(422);
     prior = published;
-    published = { version: crypto.randomUUID(), design: draft.design };
+    if (releaseHistory) archivedRevisions.unshift(published);
+    published = { version: crypto.randomUUID(), design: draft.design, ...(releaseHistory && { release: '2.4.0' }) };
     return json(200, fixtureState());
   }
   if (op === '/restore') {
-    const selected = [prior, published].find(item => item?.version === body.target_version);
+    const selected = history().find(item => item?.version === body.target_version);
     if (!selected && body.target_version !== null) return json(404);
+    if (releaseHistory && selected && (historyMode === 'revoked' || selected.release !== '2.4.0')) return json(422);
     prior = published;
-    published = { version: crypto.randomUUID(), design: selected?.design ?? null };
+    if (releaseHistory) archivedRevisions.unshift(published);
+    published = { version: crypto.randomUUID(), design: selected?.design ?? null, release: selected?.release };
     return json(200, fixtureState());
   }
   return json(404);
@@ -200,6 +225,148 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
 
   assert.equal((await open(root)).status(), 404);
   await signIn('owner');
+  if (releaseHistory) {
+    const original = { version: crypto.randomUUID(), design: studioDesign, release: '2.4.0' };
+    archivedRevisions.push(original);
+    published = { version: crypto.randomUUID(), design: suggested, release: '2.4.0' };
+    draft = { version: crypto.randomUUID(), design: suggested };
+    licenseStatus = 'confirmed';
+    const en = root + '?lang=en';
+    const restore = 'Restore a previous appearance';
+    const confirmRestore = () => page.getByLabel('I confirm restoring this version for customers');
+    const historyChoices = () => page.locator('#studio-restore').locator('..').getByRole('combobox');
+    const option = version => historyChoices().locator('option[value="' + version + '"]');
+    const writes = () => calls.filter(call => call.op === '/restore' || call.op === '/publish');
+    const atHistory = url => url.pathname + url.search + url.hash === en + '#studio-restore';
+
+    await open('/shops/a/appearance?lang=en');
+    const shortcut = page.getByRole('link', { name: 'Restore a revision in Studio Pro', exact: true });
+    await shortcut.waitFor();
+    assert.equal(await page.locator('option[value="' + original.version + '"]').count(), 0);
+    await shortcut.click();
+    await page.waitForURL(atHistory, { waitUntil: 'domcontentloaded' });
+    for (const [locale, rights, unavailable, warning] of [
+      ['ru', 'Право на показ', 'Право на последний выпуск для этого магазина не подтверждено.', 'Что изменится при смене витрины'],
+      ['en', 'Display rights', 'Rights to the latest release have yet to be verified for this shop.', 'What changes when you switch storefronts'],
+    ]) {
+      for (const [width, height] of [[390, 844], [1440, 900]]) {
+        await page.setViewportSize({ width, height });
+        await open(root + '?lang=' + locale);
+        const status = page.getByRole('region', { name: rights });
+        await status.getByText('2.4.0', { exact: true }).waitFor();
+        await status.getByText('2.5.0', { exact: true }).waitFor();
+        await status.getByText(unavailable, { exact: true }).waitFor();
+        await status.evaluate(node => node.scrollIntoView({ block: 'start' }));
+        await capture('release-rights-' + locale + '-' + width);
+        assert.ok(await option(unavailableRevision.version).isDisabled());
+        await historyChoices().selectOption(original.version);
+        const reviewButton = page.locator('#studio-restore').locator('..').getByRole('button', { name: locale === 'ru'
+          ? 'Проверить последствия · Вернуться к предыдущему оформлению' : 'Review consequences · ' + restore });
+        await reviewButton.and(page.locator(':enabled')).waitFor();
+        await reviewButton.press('Enter');
+        const title = page.getByRole('heading', { name: warning, exact: true, level: 3 });
+        await title.waitFor();
+        await page.waitForFunction(text => document.activeElement?.textContent === text, warning);
+        await capture('release-restore-' + locale + '-' + width);
+        assert.equal(writes().length, 0);
+      }
+    }
+
+    await confirmRestore().check();
+    await historyChoices().selectOption('default');
+    await review(restore);
+    assert.ok(!(await confirmRestore().isChecked()));
+    await historyChoices().selectOption(original.version);
+    await review(restore);
+    await confirmRestore().check();
+    const previous = published;
+    published = { ...published, version: crypto.randomUUID() };
+    await button(restore).click();
+    await page.getByText(/Refresh the page and review the draft again/).waitFor();
+    assert.equal(writes().length, 0);
+    assert.deepEqual(published.design, previous.design);
+
+    await open(en);
+    await historyChoices().selectOption(original.version);
+    await review(restore);
+    await confirmRestore().check();
+    ownerChanged = true;
+    await button(restore).click();
+    await page.getByText('This action is currently unavailable for this shop.', { exact: true }).waitFor();
+    assert.equal(writes().length, 0);
+    ownerChanged = false;
+
+    await open(en);
+    await historyChoices().selectOption(original.version);
+    await review(restore);
+    await confirmRestore().check();
+    historyMode = 'revoked';
+    await button(restore).click();
+    await page.getByText('This action is currently unavailable for this shop.', { exact: true }).waitFor();
+    assert.equal(writes().length, 0);
+    await open(en);
+    assert.ok(await option(original.version).isDisabled());
+    await page.getByText('The refund ended display rights for this version.', { exact: true }).waitFor();
+
+    historyMode = 'legacy';
+    await open(en);
+    assert.ok(await option(original.version).isDisabled());
+    assert.equal(await page.getByText('Latest release', { exact: true }).count(), 0);
+    await open('/shops/b/appearance/studio-pro?lang=en');
+    assert.equal(await page.locator('option[value="' + original.version + '"]').count(), 0);
+    await signIn('staff-a');
+    assert.equal((await open(en)).status(), 404);
+    await signIn('owner');
+
+    historyMode = profile === 'on-prem' ? 'continuity' : 'online';
+    await open(en);
+    if (profile === 'on-prem') await page.getByText('Display and publishing are verified for this release on your installation.',
+      { exact: true }).waitFor();
+    await historyChoices().selectOption('default');
+    await review(restore);
+    await confirmRestore().check();
+    await button(restore).click();
+    await page.getByText('Previous appearance restored.', { exact: true }).waitFor();
+    assert.equal(writes()[0].body.target_version, null);
+    assert.equal(published.design, null);
+
+    await open('/shops/a/appearance?lang=en');
+    await shortcut.click();
+    await page.waitForURL(atHistory, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Rights to the latest release have yet to be verified for this shop.', { exact: true }).waitFor();
+    assert.equal(await button('Review consequences · Publish draft').count(), 0);
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await page.locator('#studio-restore').evaluate(node => node.scrollIntoView({ block: 'start' }));
+      await capture('release-recover-from-standard-' + width);
+    }
+    await historyChoices().selectOption(original.version);
+    await review(restore);
+    await confirmRestore().check();
+    await button(restore).click();
+    const restored = page.getByText('Previous appearance restored.', { exact: true });
+    await restored.waitFor();
+    assert.equal(writes()[1].body.target_version, original.version);
+    assert.deepEqual(published.design, studioDesign);
+    assert.equal(published.release, '2.4.0');
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await restored.evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await capture('release-restored-' + width);
+    }
+    await review('Publish draft');
+    await page.getByLabel('I confirm publishing this draft for customers').check();
+    await button('Publish draft').click();
+    await page.getByText('Appearance published.', { exact: true }).waitFor();
+    assert.equal(writes()[2].body.expected_storefront_version, '2.4.0');
+    assert.deepEqual(published.design, suggested);
+    assert.equal(published.release, '2.4.0');
+    assert.ok(await option(original.version).count());
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+    console.log('Studio release history: confirmed 2.4 and unavailable 2.5, scoped restore, version-bound publish, conflict, refund, owner and legacy API · ' + profile);
+    return;
+  }
   if (profile === 'private') {
     mediaOrigin = 'https://studio-media.fixture.invalid'; // The fixture route below replaces this distinct origin.
     products.a[0].primary_image_url = '/media/owner-product.png';
@@ -356,7 +523,7 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
     const publisherLabel = locale === 'ru' ? 'Сведения поставщика' : 'Information from the publisher';
     const studioPolicy = summary.getByRole('region', { name: after });
     await studioPolicy.getByText(retention, { exact: true }).waitFor();
-    await studioPolicy.getByText(publisherLabel + ' · Studio Demo', { exact: true }).waitFor();
+    await studioPolicy.getByText(publisherLabel + ' · ' + studio.publisher, { exact: true }).waitFor();
     assert.equal(await studioPolicy.locator('.storefront-policy-verified').count(), 0);
     const atelierPolicy = summary.getByRole('region', { name: before });
     await atelierPolicy.getByText(publisherLabel + ' · Atelier Demo', { exact: true }).waitFor();

@@ -133,7 +133,7 @@ export function AppearanceCopyButton({ settings, label, name }: { settings: obje
   }}>{label}</button>;
 }
 
-type ReviewChoice = { value: string; label: string; review: StorefrontReview; operation: 'publish' | 'restore' | 'reset' };
+type ReviewChoice = { value: string; label: string; review: StorefrontReview; operation: 'publish' | 'restore' | 'reset'; disabled?: boolean };
 
 export function PublicationReview({ locale, policies, names, choices, chooseLabel, placeholder, action,
   submit, confirm, draftVersion, publishedVersion, copiesHref }: {
@@ -149,7 +149,7 @@ export function PublicationReview({ locale, policies, names, choices, chooseLabe
   const [result, dispatch, pending] = useActionState<FormResult & { target?: string }, FormData>(async (previous, form) => ({
     ...await action(previous, form), target: String(form.get('target_version') ?? 'publish'),
   }), { message: '' });
-  const choice = chooseLabel ? choices.find(item => item.value === target) : choices[0];
+  const choice = chooseLabel ? choices.find(item => item.value === target && !item.disabled) : choices[0];
   const opened = choice && reviewed === choice.review.token;
 
   return <div className="storefront-review-control">
@@ -158,7 +158,7 @@ export function PublicationReview({ locale, policies, names, choices, chooseLabe
       setReviewed('');
     }}>
       <option value="" disabled>{placeholder}</option>
-      {choices.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+      {choices.map(item => <option key={item.value} value={item.value} disabled={item.disabled}>{item.label}</option>)}
     </select></label>}
     {!opened && <button className="appearance-button" type="button" disabled={!choice || !ready || pending}
       onClick={() => setReviewed(choice?.review.token ?? '')}>{copy.select} · {submit}</button>}

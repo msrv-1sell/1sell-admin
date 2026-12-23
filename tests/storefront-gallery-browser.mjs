@@ -8,7 +8,7 @@ import { withLocalBrowser } from './local-browser.mjs';
 const cards = [
   ['starter-basic', 'Базовая витрина', 'Starter Basic', '1sell', 'builtin', 'standard', '#2563eb'],
   ['atelier-paper', 'Бумажное ателье', 'Atelier Paper', 'Atelier Demo', 'community', 'editorial', '#9A3412'],
-  ['studio-pro', 'Студия Про', 'Studio Pro', 'Studio Demo', 'commercial', 'editorial', '#4338ca'],
+  ['studio-pro', 'Студия Про', 'Studio Pro', 'ООО «Манжела»', 'commercial', 'editorial', '#4338ca'],
   ['independent-demo', 'Независимая витрина', 'Independent Demo', 'Independent Demo', 'community'],
   ['future-layout', 'Будущая витрина', 'Future Layout', 'Future Demo', 'community', 'editorial', '#334455'],
 ].map(([id, ru, en, publisher, distribution, layout, accent]) => ({

@@ -42,6 +42,38 @@ test('seller language links preserve destination parameters and fragments', () =
 const manualPaymentData = await load('../src/app/manual-payment-data.ts', { './utc-wire-date': utcWireDate });
 const enrollment = await load('../src/app/integrations/extension-enrollment.ts', { '../utc-wire-date': utcWireDate });
 
+test('Studio separates the acquired release, latest release, and exact restore permissions', async () => {
+  const { readStudioState, canRestoreStudioRevision, studioPublishRelease } = await load('../src/app/studio-pro-data.ts', {
+    './studio-design': await load('../src/app/studio-design.ts', {}), './utc-wire-date': utcWireDate,
+    './storefront-policies': await load('../src/app/storefront-policies.ts', {}),
+  });
+  const previous = 'c3debe18-3ffe-404c-aa32-46ae54d5afce';
+  const current = 'bc220b3e-0e91-4ed1-8daf-3830d0e35af9';
+  const row = { version: previous, published_at: '2030-01-01T00:00:00Z' };
+  const license = { status: 'confirmed', kind: 'perpetual', display_allowed: true, publish_allowed: true,
+    access_ends_at: null, display_until: null, updates_until: null, confirmation_expires_at: '2030-01-01T00:00:00Z', version: '2.4.0' };
+  const base = { draft_version: null, draft: null, published_version: current, published: null,
+    history: [row], can_publish: true, license };
+  const ref = { kind: 'versioned', id: 'studio-pro', version: '2.4.0' };
+  assert.equal(canRestoreStudioRevision(readStudioState(base), previous, ref), true);
+  assert.equal(canRestoreStudioRevision(readStudioState(base), previous, { ...ref, version: '2.3.0' }), false);
+  const studioRow = { ...row, storefront_id: 'studio-pro', storefront_version: '2.4.0', can_restore: true };
+  const modern = { ...base, license: null, published_license: license, publish_release_version: '2.4.0',
+    current_release_version: '2.5.0', history: [studioRow] };
+  assert.equal(studioPublishRelease(readStudioState(modern)), '2.4.0');
+  assert.equal(canRestoreStudioRevision(readStudioState(modern), previous, ref), true);
+  assert.equal(canRestoreStudioRevision(readStudioState({ ...modern, history: [row] }), previous, ref), false);
+  assert.equal(canRestoreStudioRevision(readStudioState({ ...modern, history: [studioRow, studioRow] }), previous, ref), false);
+  assert.equal(canRestoreStudioRevision(readStudioState(modern), previous, { ...ref, version: '2.3.0' }), false);
+  assert.equal(canRestoreStudioRevision(readStudioState(modern), current, ref), false);
+  assert.equal(studioPublishRelease(readStudioState({ ...modern, publish_release_version: '2.5.0' })), null);
+  const noDeadline = { ...license, confirmation_expires_at: null };
+  const permanent = { ...modern, published_license: { ...noDeadline, source: 'continuity' } };
+  assert.equal(studioPublishRelease(readStudioState({ ...modern, published_license: noDeadline }, true)), null);
+  assert.equal(studioPublishRelease(readStudioState(permanent)), null);
+  assert.equal(studioPublishRelease(readStudioState(permanent, true)), '2.4.0');
+});
+
 test('extension enrollment response exposes only the intended data to the owner', () => {
   const { projectEnrollmentStart, projectEnrollmentState, readEnrollmentRequest } = enrollment;
   const now = Date.parse('2030-01-01T00:00:00Z');
@@ -119,6 +151,8 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     './storefront-catalog': await load('../src/app/storefront-catalog.ts', {}),
     './storefront-policies': storefrontPolicies,
     './storefront-review-server': storefrontReview,
+    './studio-pro-copy': await load('../src/app/studio-pro-copy.ts', {}),
+    './studio-pro-server': { studioProEnabled: () => process.env.STUDIO_PRO_UI_ENABLED === '1' },
     './hosting-data': await load('../src/app/hosting-data.ts', {}),
     './sync-detail-data': syncDetailData,
     './seller-onboarding-legal': legal,

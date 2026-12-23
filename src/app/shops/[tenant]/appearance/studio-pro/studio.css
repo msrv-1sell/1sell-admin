@@ -75,6 +75,10 @@
 .studio-license dt { font-weight: 650; }
 .studio-license dd { margin: 0; }
 .studio-license .studio-license-perpetual { grid-column: 1 / -1; }
+.studio-license-note { display: block; }
+@media (max-width: 34rem) {
+  .studio-license { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+}
 .studio-mini-label { padding: .32rem 1rem; background: #e7efeb; font-size: .85rem; font-weight: 650; }
 .studio-link-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
 .studio-pro [data-studio-full-preview] .studio-hero-visual { inline-size: 100%; max-inline-size: 100%; }
