@@ -256,6 +256,17 @@ await withLocalBrowser(stub, async ({ page, open: visit, signIn }) => {
         await status.getByText('2.4.0', { exact: true }).waitFor();
         await status.getByText('2.5.0', { exact: true }).waitFor();
         await status.getByText(unavailable, { exact: true }).waitFor();
+        if (locale === 'ru' && width === 390) {
+          assert.ok(await status.getByText('Выпуск публикации', { exact: true }).evaluate(node => {
+            const text = node.firstChild;
+            const word = 'публикации';
+            const start = node.textContent.indexOf(word);
+            const range = document.createRange();
+            range.setStart(text, start);
+            range.setEnd(text, start + word.length);
+            return range.getClientRects().length === 1;
+          }));
+        }
         await status.evaluate(node => node.scrollIntoView({ block: 'start' }));
         await capture('release-rights-' + locale + '-' + width);
         assert.ok(await option(unavailableRevision.version).isDisabled());

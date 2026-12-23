@@ -24,7 +24,7 @@ export const studioProCopy = {
     awaitingDisplay: 'Публикация разрешена. Показ покупателям требует отдельного подтверждения.',
     updatesEnded: 'Период обновлений завершён.',
     updatedVersion: 'Версия витрины',
-    installedVersion: 'Опубликованный выпуск',
+    installedVersion: 'Выпуск публикации',
     latestVersion: 'Последний выпуск',
     latestUnavailable: 'Право на последний выпуск для этого магазина не подтверждено.',
     latestAvailable: 'Право на последний выпуск для этого магазина подтверждено.',
