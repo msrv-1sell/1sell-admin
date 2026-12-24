@@ -11,8 +11,7 @@ export function requireSellerJsonOrigin(request: Request) {
   }
 }
 
-export async function readSellerJson(request: Request) {
-  const maximum = 512;
+export async function readSellerJson(request: Request, maximum = 512) {
   if (Number(request.headers.get('content-length')) > maximum) throw new CoreError(413);
   const reader = request.body?.getReader();
   if (!reader) throw new CoreError(422);

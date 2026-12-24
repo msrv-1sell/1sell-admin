@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { ActionForm } from '../../../action-form';
 import { changeShop } from '../../../actions';
 import { isOnPremInstallation } from '../../../installation-mode';
+import { fiscalRefundOrderId } from '../../../fiscal-refund-data';
+import { canWriteFiscalRefund, readFiscalRefunds } from '../../../fiscal-refund-server';
 import { orderChannelNames } from '../../../integrations/local-registry';
 import { readShipment } from '../../../integrations/cdek-shipment-server';
 import { confirmOrderManualPayment } from '../../../manual-payment-actions';
@@ -9,11 +11,13 @@ import { formatManualPaymentAmount } from '../../../manual-payment-data';
 import { isOrderOwner, hasManualCheckout, readOrderManualPayment } from '../../../manual-payment-server';
 import { additionalOrderReadChannels, canReadOrderSource, orderReadFilter, orderSourceLabel } from '../../../order-channels';
 import { marketplaceChannels, syncDetailOperations, validSyncId } from '../../../sync-detail-data';
+import { sellerLanguage } from '../../../seller-language';
 import { isUtcWireDate } from '../../../utc-wire-date';
 import {
   checkAccess, core, CoreError, failure, nextFulfillment,
   orderStatusLabel, sellerToken, shopApi, shopHref, shopPageFilters, type ShopPageQuery,
 } from '../../../core';
+import { FiscalRefundPanel } from './fiscal-refund-panel';
 import { ShipmentPanel } from './shipment-panel';
 import { ReservedPackingForm } from './reserved-packing-form';
 import { ManualPaymentConfirmation } from './manual-payment-confirmation';
@@ -108,19 +112,22 @@ export default async function OrderPage({ params, searchParams }: {
     const checkPacking = isOnPremInstallation() && matchingWebOrder && canWriteOrder &&
       shop.operations.includes('orders.read') && order.status === 'new';
     const checkManualPayment = hasManualCheckout(tenant) && matchingWebOrder && shop.operations.includes('orders.read');
-    const [shipment, packing, manualPayment] = await Promise.all([
+    const checkFiscalRefund = shop.role === 'owner' && !isOnPremInstallation() && !external && order.id === query.id && fiscalRefundOrderId(order.id) &&
+      (order.payment_status === 'succeeded' || order.payment_status === 'refunded' || !!order.refund_summary);
+    const [shipment, packing, manualPayment, fiscalRefund] = await Promise.all([
       order.channel === 'web' && order.shipping?.method === 'carrier' && order.shipping.provider === 'cdek'
         ? readShipment(tenant, order.id, token).catch(() => null) : null,
       checkPacking ? readPackingEligibility(tenant, order.id, token).catch(() => null) : null,
       checkManualPayment ? readOrderManualPayment(tenant, order.id, token).catch(() => null) : null,
+      checkFiscalRefund ? readFiscalRefunds(tenant, order.id, token, canWriteFiscalRefund(shop)).catch(() => null) : null,
     ]);
     return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {}, shipment,
-      canWriteOrder, packing, manualPayment };
+      canWriteOrder, packing, manualPayment, fiscalRefund };
   }
 
   const result = await loadOrder().catch((error: unknown) => ({ error: failure(error) }));
   if ('error' in result) return <main><nav>{back()}</nav><p role="alert">{result.error}</p></main>;
-  const { shop, order, additional, external, names, shipment, canWriteOrder, packing, manualPayment } = result;
+  const { shop, order, additional, external, names, shipment, canWriteOrder, packing, manualPayment, fiscalRefund } = result;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
   const money = new Intl.NumberFormat('ru-RU', currency
     ? { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }
@@ -178,6 +185,9 @@ export default async function OrderPage({ params, searchParams }: {
         key={JSON.stringify([tenant, order.id, packing.expiresAt])}
         action={changeShop.bind(null, tenant, 'fulfillment')} orderId={order.id} expiresAt={packing.expiresAt} />}
     </section>
+    {fiscalRefund && <FiscalRefundPanel key={JSON.stringify([tenant, order.id, fiscalRefund.payment_id, shop.role])}
+      endpoint={shopHref(tenant) + '/order/fiscal-refunds?' + new URLSearchParams({ order_id: order.id })}
+      initial={fiscalRefund} locale={sellerLanguage(query.lang)} canWrite={canWriteFiscalRefund(shop)} />}
     {manualPayment && <ManualPaymentSummary payment={manualPayment.payment}>
       {manualPayment.canConfirm && isOrderOwner(shop) && <ManualPaymentConfirmation
         key={JSON.stringify([tenant, order.id, manualPayment.payment.reservation_state, manualPayment.payment.reserve_until])}
