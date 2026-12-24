@@ -1,3 +1,4 @@
+import { FiscalRefundRecoveryCleanup } from './fiscal-refund-recovery-cleanup';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { ActionForm } from './action-form';
@@ -35,6 +36,7 @@ export default async function HomePage({ searchParams }: {
 
   return (
     <main key={language} className="seller-entry" lang={language}>
+      {!token && <FiscalRefundRecoveryCleanup scope={null} />}
       <header className="seller-entry-header">
         <h1>{t('Кабинет продавца 1sell', '1sell seller dashboard')}</h1>
         <nav className="seller-entry-languages" aria-label={t('Язык интерфейса', 'Interface language')}>

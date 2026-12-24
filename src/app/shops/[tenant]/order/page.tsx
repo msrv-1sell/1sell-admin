@@ -3,7 +3,8 @@ import { ActionForm } from '../../../action-form';
 import { changeShop } from '../../../actions';
 import { isOnPremInstallation } from '../../../installation-mode';
 import { fiscalRefundOrderId } from '../../../fiscal-refund-data';
-import { canWriteFiscalRefund, readFiscalRefunds } from '../../../fiscal-refund-server';
+import { FiscalRefundRecoveryCleanup } from '../../../fiscal-refund-recovery-cleanup';
+import { canWriteFiscalRefund, fiscalRefundRecoveryScope, readFiscalRefunds } from '../../../fiscal-refund-server';
 import { orderChannelNames } from '../../../integrations/local-registry';
 import { readShipment } from '../../../integrations/cdek-shipment-server';
 import { confirmOrderManualPayment } from '../../../manual-payment-actions';
@@ -97,11 +98,15 @@ export default async function OrderPage({ params, searchParams }: {
     return <Link href={`${shopHref(tenant)}?${filters}#orders`}>К заказам</Link>;
   };
 
+  let recoveryScope: string | null = null;
+
   async function loadOrder() {
     if (typeof query.id !== 'string' || !query.id || query.id.length > 64) throw new CoreError(400);
     const token = await sellerToken();
+    if (fiscalRefundOrderId(query.id)) recoveryScope = fiscalRefundRecoveryScope(token, tenant, query.id);
     const shop = await checkAccess(tenant, token, 'orders.read');
     if (shop.tenant_id !== tenant) throw new CoreError(403);
+    if (!canWriteFiscalRefund(shop)) recoveryScope = null;
     const additional = additionalOrderReadChannels(shop);
     const order = await core<SellerOrderDetail>(`${shopApi(tenant)}/orders/detail?${new URLSearchParams({ order_id: query.id })}`, { token });
     if (!canReadOrderSource(order.channel, additional)) throw new CoreError(403);
@@ -114,19 +119,27 @@ export default async function OrderPage({ params, searchParams }: {
     const checkManualPayment = hasManualCheckout(tenant) && matchingWebOrder && shop.operations.includes('orders.read');
     const checkFiscalRefund = shop.role === 'owner' && !isOnPremInstallation() && !external && order.id === query.id && fiscalRefundOrderId(order.id) &&
       (order.payment_status === 'succeeded' || order.payment_status === 'refunded' || !!order.refund_summary);
+    if (!checkFiscalRefund) recoveryScope = null;
     const [shipment, packing, manualPayment, fiscalRefund] = await Promise.all([
       order.channel === 'web' && order.shipping?.method === 'carrier' && order.shipping.provider === 'cdek'
         ? readShipment(tenant, order.id, token).catch(() => null) : null,
       checkPacking ? readPackingEligibility(tenant, order.id, token).catch(() => null) : null,
       checkManualPayment ? readOrderManualPayment(tenant, order.id, token).catch(() => null) : null,
-      checkFiscalRefund ? readFiscalRefunds(tenant, order.id, token, canWriteFiscalRefund(shop)).catch(() => null) : null,
+      checkFiscalRefund ? readFiscalRefunds(tenant, order.id, token, canWriteFiscalRefund(shop)).catch(error => {
+        if (error instanceof CoreError && [401, 403, 404].includes(error.status)) recoveryScope = null;
+        return null;
+      }) : null,
     ]);
     return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {}, shipment,
       canWriteOrder, packing, manualPayment, fiscalRefund };
   }
 
-  const result = await loadOrder().catch((error: unknown) => ({ error: failure(error) }));
-  if ('error' in result) return <main><nav>{back()}</nav><p role="alert">{result.error}</p></main>;
+  const result = await loadOrder().catch((error: unknown) => {
+    if (error instanceof CoreError && [400, 401, 403, 404].includes(error.status)) recoveryScope = null;
+    return { error: failure(error) };
+  });
+  if ('error' in result) return <main><FiscalRefundRecoveryCleanup scope={recoveryScope} />
+    <nav>{back()}</nav><p role="alert">{result.error}</p></main>;
   const { shop, order, additional, external, names, shipment, canWriteOrder, packing, manualPayment, fiscalRefund } = result;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
   const money = new Intl.NumberFormat('ru-RU', currency
@@ -185,9 +198,10 @@ export default async function OrderPage({ params, searchParams }: {
         key={JSON.stringify([tenant, order.id, packing.expiresAt])}
         action={changeShop.bind(null, tenant, 'fulfillment')} orderId={order.id} expiresAt={packing.expiresAt} />}
     </section>
-    {fiscalRefund && <FiscalRefundPanel key={JSON.stringify([tenant, order.id, fiscalRefund.payment_id, shop.role])}
+    {fiscalRefund ? <FiscalRefundPanel key={JSON.stringify([tenant, order.id, fiscalRefund.payment_id, recoveryScope])}
       endpoint={shopHref(tenant) + '/order/fiscal-refunds?' + new URLSearchParams({ order_id: order.id })}
-      initial={fiscalRefund} locale={sellerLanguage(query.lang)} canWrite={canWriteFiscalRefund(shop)} />}
+      initial={fiscalRefund} locale={sellerLanguage(query.lang)} recoveryScope={recoveryScope} /> :
+      <FiscalRefundRecoveryCleanup scope={recoveryScope} />}
     {manualPayment && <ManualPaymentSummary payment={manualPayment.payment}>
       {manualPayment.canConfirm && isOrderOwner(shop) && <ManualPaymentConfirmation
         key={JSON.stringify([tenant, order.id, manualPayment.payment.reservation_state, manualPayment.payment.reserve_until])}

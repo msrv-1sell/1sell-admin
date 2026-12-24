@@ -24,6 +24,7 @@ const actors = {
 const order = { id: orderId, status: 'paid', channel: 'web', payment_status: 'succeeded', total: '1596.00', currency: 'RUB',
   created_at: null, guest_email: null, guest_phone: null, shipping: null, items: [] };
 let mode = 'ready';
+let reloadScenario = false;
 let failureAfter202 = true;
 const calls = [];
 const refunds = new Map();
@@ -38,12 +39,14 @@ const stub = createServer(async (req, res) => {
   const actor = actors[req.headers.authorization?.replace('Bearer ', '')];
   const access = /^\/api\/v1\/seller\/shops\/(a|b)\/access$/.exec(pathname);
   if (access) {
+    if (mode === 'access-unavailable') return error(503, 'unavailable');
     if (!actor || actor.tenant !== access[1] ||
         (searchParams.has('operation') && !actor.operations.includes(searchParams.get('operation')))) return error(403, 'seller_membership_required');
     return json(200, { tenant_id: actor.tenant, name: 'Пробный магазин', role: actor.role, operations: actor.operations });
   }
   if (pathname === '/api/v1/seller/shops/a/orders/detail') {
-    return searchParams.get('order_id') === orderId ? json(200, order) : error(404, 'seller_order_not_found');
+    const detail = reloadScenario ? { ...order, total: '2846.50' } : order;
+    return searchParams.get('order_id') === orderId ? json(200, detail) : error(404, 'seller_order_not_found');
   }
   if (!pathname.startsWith(base)) return error(404, 'not_found');
   const call = { method: req.method, query: searchParams.toString() };
@@ -58,7 +61,12 @@ const stub = createServer(async (req, res) => {
       payment_id: paymentId, currency: 'RUB', can_create: mode !== 'old' && current.length < 2,
       block_reason: mode === 'old' ? 'fiscal_refund_snapshot_unavailable' : null,
       lines: mode === 'old' ? [] : [goods, delivery].map(line => ({
-        ...line, available_quantity: current.some(refund => refund.lines[0].line_id === line.line_id) ? '0.000' : '1.000', ...metadata,
+        ...line,
+        paid_quantity: reloadScenario && line.line_id === goods.line_id ? '2.000' : line.paid_quantity,
+        available_quantity: reloadScenario && line.line_id === goods.line_id
+          ? (current.length ? '1.000' : '2.000')
+          : (current.some(refund => refund.lines[0].line_id === line.line_id) ? '0.000' : '1.000'),
+        ...metadata,
       })),
       refunds: current, ...metadata,
     });
@@ -90,10 +98,10 @@ const stub = createServer(async (req, res) => {
   assert.equal(picked.quantity, '1.000');
   const amount = picked.line_id === goods.line_id ? goods.unit_amount : delivery.unit_amount;
   const refund = { id: 'pr_synthetic_' + refunds.size, payment_id: paymentId, currency: 'RUB', amount,
-    status: 'created', receipt_registration: null,
+    status: reloadScenario ? 'succeeded' : 'created', receipt_registration: null,
     lines: [{ ...picked, amount }], ...metadata };
   refunds.set(call.key, refund);
-  return json(202, refund);
+  return reloadScenario ? error(502, sentinel) : json(202, refund);
 });
 
 await withLocalBrowser(stub, async ({ page, open, signIn }) => {
@@ -238,7 +246,64 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   assert.equal(conflict.status, 409);
   assert.deepEqual(conflict.data, { error: 409, code: 'fiscal_refund_line_unavailable' });
   assert.ok(calls.every(call => !call.query));
-});
+  assert.equal(refunds.size, 2);
 
-assert.equal(refunds.size, 2);
-console.log('Fiscal refunds: Chromium 390/1440, exact amounts, 202 and lost response, same-key retry, independent receipt status, role and shop isolation.');
+  mode = 'ready';
+  reloadScenario = true;
+  refunds.clear();
+  await open(detail);
+  const reloadStart = posts().length;
+  const slot = '1sell:fiscal-refund-recovery:v1';
+  const stored = () => page.evaluate(slot => JSON.parse(sessionStorage.getItem(slot) ?? 'null'), slot);
+  await panel.getByRole('checkbox', { name: /Синтетический товар/ }).check();
+  await action('Проверить возврат').click();
+  await action('Подтвердить возврат').click();
+  await action('Повторить тот же запрос').waitFor();
+  assert.equal(posts().length, reloadStart + 1);
+  assert.equal(refunds.size, 1);
+  const lost = posts().at(-1);
+  const saved = await stored();
+  assert.deepEqual(Object.keys(saved).sort(), ['intent', 'scope']);
+  assert.deepEqual(Object.keys(saved.intent).sort(), ['expiresAt', 'key', 'selection']);
+  assert.equal(saved.scope.length, 43);
+  assert.equal(saved.intent.key, lost.key);
+  assert.deepEqual(saved.intent.selection, lost.body);
+  assert.doesNotMatch(JSON.stringify(saved), /owner-a|Синтетический товар|SYNTHETIC_IGNORED_CONTACT/);
+
+  mode = 'access-unavailable';
+  await page.reload({ waitUntil: 'networkidle' });
+  assert.equal(await panel.count(), 0);
+  assert.deepEqual(await stored(), saved);
+  assert.equal(posts().length, reloadStart + 1);
+  mode = 'ready';
+
+  await page.reload({ waitUntil: 'networkidle' });
+  assert.equal(posts().length, reloadStart + 1);
+  await action('Повторить тот же запрос').waitFor();
+  assert.equal(await action('Проверить возврат').count(), 0);
+  assert.equal(await panel.getByRole('checkbox').count(), 0);
+
+  await page.evaluate(({ slot, saved }) => sessionStorage.setItem(slot,
+    JSON.stringify({ ...saved, intent: { ...saved.intent, expiresAt: Date.now() - 1 } })), { slot, saved });
+  await page.reload({ waitUntil: 'networkidle' });
+  await text('Срок безопасного повтора истёк. Обновите статус. Если результат неясен, обратитесь за сверкой.').waitFor();
+  assert.equal(await action('Повторить тот же запрос').count(), 0);
+  await action('Обновить статус').click();
+  assert.equal(posts().length, reloadStart + 1);
+  await page.evaluate(({ slot, saved }) => sessionStorage.setItem(slot, JSON.stringify(saved)), { slot, saved });
+  await page.reload({ waitUntil: 'networkidle' });
+  await action('Повторить тот же запрос').click();
+  await text('Статус возврата получен.').waitFor();
+  assert.deepEqual(posts().at(-1), lost);
+  assert.equal(posts().length, reloadStart + 2);
+  assert.equal(refunds.size, 1);
+  assert.equal(await stored(), null);
+  await screenshot('refund-recovered-ru-390');
+
+  await page.evaluate(({ slot, saved }) => sessionStorage.setItem(slot, JSON.stringify(saved)), { slot, saved });
+  await swap('owner-b');
+  assert.equal(await action('Повторить тот же запрос').count(), 0);
+  assert.equal(await stored(), null);
+  assert.equal(posts().length, reloadStart + 2);
+});
+console.log('Fiscal refunds: Chromium 390/1440, exact amounts, 202 and lost response, reload and expiry, same-key retry, independent receipt status, role and shop isolation.');

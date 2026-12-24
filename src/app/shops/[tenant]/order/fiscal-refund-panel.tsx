@@ -5,9 +5,11 @@ import { useRouter } from 'next/navigation';
 import { fiscalRefundCopy, fiscalRefundReasonCopy } from '../../../fiscal-refund-copy';
 import { fiscalRefundErrorCode, formatRefundAmount, maxRefundQuantityLength, projectFiscalRefund, projectFiscalRefundState, refundDraft,
   refundQuantityUnits, type FiscalRefundErrorCode, type FiscalRefundState, type RefundLine, type RefundSelection } from '../../../fiscal-refund-data';
+import { fiscalRefundRetryWindow, readRefundRecovery, removeRefundRecovery, saveRefundRecovery,
+  type RefundRecovery } from '../../../fiscal-refund-recovery';
 import type { SellerLanguage } from '../../../seller-language';
 
-type Intent = { key: string; fingerprint: string; selection: RefundSelection; amount: string; refundId?: string };
+type Review = { selection: RefundSelection; amount: string };
 const definitiveDenial = [401, 403, 404];
 
 function displayQuantity(quantity: string, locale: SellerLanguage) {
@@ -15,27 +17,52 @@ function displayQuantity(quantity: string, locale: SellerLanguage) {
   return locale === 'ru' ? cleaned.replace('.', ',') : cleaned;
 }
 
-export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
+function resolved(intent: RefundRecovery, state: FiscalRefundState) {
+  return !!intent.refundId && state.refunds.some(refund => refund.id === intent.refundId &&
+    (refund.status === 'succeeded' || refund.status === 'failed'));
+}
+
+export function FiscalRefundPanel({ endpoint, initial, locale, recoveryScope }: {
   endpoint: string;
   initial: FiscalRefundState;
   locale: SellerLanguage;
-  canWrite: boolean;
+  recoveryScope: string | null;
 }) {
+  const canWrite = recoveryScope !== null;
   const copy = fiscalRefundCopy[locale];
   const reasons: Partial<Record<FiscalRefundErrorCode, string>> = fiscalRefundReasonCopy[locale];
   const router = useRouter();
   const [state, setState] = useState<FiscalRefundState | null>(initial);
   const [selection, setSelection] = useState<Record<string, string>>({});
-  const [review, setReview] = useState<Intent | null>(null);
-  const [uncertain, setUncertain] = useState<Intent | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [uncertain, setUncertain] = useState<RefundRecovery | null>(null);
+  const [recoveryReady, setRecoveryReady] = useState(false);
+  const [retryExpired, setRetryExpired] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const requestInFlight = useRef(false);
-  const unresolved = useRef(new Map<string, Intent>());
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const editFocus = useRef(false);
   const draft = state ? refundDraft(state.payment_id, state.lines, selection) : null;
+
+  useEffect(() => {
+    const saved = readRefundRecovery(recoveryScope, initial.payment_id);
+    if (saved && resolved(saved, initial)) {
+      if (recoveryScope) removeRefundRecovery(recoveryScope, saved.key);
+      setUncertain(null);
+    } else {
+      setUncertain(saved);
+      setRetryExpired(saved ? saved.expiresAt <= Date.now() : false);
+    }
+    setRecoveryReady(true);
+  }, [recoveryScope, initial]);
+
+  useEffect(() => {
+    if (!uncertain) return;
+    const timeout = window.setTimeout(() => setRetryExpired(true), Math.max(0, uncertain.expiresAt - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [uncertain]);
 
   useEffect(() => {
     if (review) reviewHeading.current?.focus();
@@ -56,18 +83,17 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
   }
 
   function beginReview() {
-    if (!canWrite || !draft || !state?.can_create || requestInFlight.current) return;
-    const fingerprint = JSON.stringify(draft.selection);
-    setReview(unresolved.current.get(fingerprint) ?? { ...draft, fingerprint, key: crypto.randomUUID() });
+    if (!canWrite || !recoveryReady || uncertain || !draft || !state?.can_create || requestInFlight.current) return;
+    setReview(draft);
     setMessage('');
   }
 
-  function clearPrivateState(message: string) {
+  function clearPrivateState(message: string, key?: string) {
     setState(null);
     setReview(null);
     setSelection({});
     setUncertain(null);
-    unresolved.current.clear();
+    if (recoveryScope) removeRefundRecovery(recoveryScope, key);
     setMessage(message);
   }
 
@@ -86,11 +112,11 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
         return;
       }
       setState(next);
-      for (const [fingerprint, pending] of unresolved.current) {
-        if (pending.refundId && next.refunds.some(refund => refund.id === pending.refundId &&
-            (refund.status === 'succeeded' || refund.status === 'failed'))) unresolved.current.delete(fingerprint);
+      const saved = recoveryScope ? readRefundRecovery(recoveryScope, initial.payment_id, false) : null;
+      if (saved && resolved(saved, next) && recoveryScope) {
+        removeRefundRecovery(recoveryScope, saved.key);
+        setUncertain(null);
       }
-      setUncertain(previous => previous && unresolved.current.has(previous.fingerprint) ? previous : null);
     } catch {
       setState(previous => previous && { ...previous, can_create: false });
       setMessage(copy.refreshFailed);
@@ -112,11 +138,32 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
     }
   }
 
-  async function submit(intent: Intent) {
-    if (!canWrite || requestInFlight.current || !state || intent.selection.payment_id !== state.payment_id) return;
+  function markUncertain(intent: RefundRecovery) {
+    setUncertain(intent);
+    setRetryExpired(intent.expiresAt <= Date.now());
+    setReview(null);
+  }
+
+  async function submit(intent: RefundRecovery, retry: boolean) {
+    if (!recoveryScope || !recoveryReady || requestInFlight.current || !state ||
+        intent.selection.payment_id !== state.payment_id) return;
+    if (intent.expiresAt <= Date.now()) {
+      setRetryExpired(true);
+      return;
+    }
+    const saved = readRefundRecovery(recoveryScope, state.payment_id, false);
+    if (saved && saved.key !== intent.key) {
+      markUncertain(saved);
+      return;
+    }
+    if (!saveRefundRecovery(recoveryScope, intent)) {
+      setMessage(copy.storage);
+      return;
+    }
     requestInFlight.current = true;
     setBusy(true);
     setMessage('');
+    setReview(null);
     try {
       const response = await fetch(endpoint, {
         method: 'POST', cache: 'no-store', redirect: 'error',
@@ -124,22 +171,21 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
         body: JSON.stringify(intent.selection),
       });
       if (definitiveDenial.includes(response.status)) {
-        clearPrivateState(copy.denied);
+        clearPrivateState(copy.denied, intent.key);
         return;
       }
       const body = await response.json().catch(() => undefined);
       const code = fiscalRefundErrorCode(body?.code);
       if (response.status === 503 && code === 'fiscal_refund_provider_unavailable') {
-        setReview(null);
+        if (!retry) removeRefundRecovery(recoveryScope, intent.key);
         setMessage(reasons[code] ?? '');
         await loadStatus();
         return;
       }
       if (response.status >= 500 || response.status === 408 || response.status === 429) throw new Error();
       if (!response.ok) {
-        unresolved.current.delete(intent.fingerprint);
-        setUncertain(previous => previous?.key === intent.key ? null : previous);
-        setReview(null);
+        removeRefundRecovery(recoveryScope, intent.key);
+        setUncertain(null);
         setMessage((code && reasons[code]) || copy.conflict);
         await loadStatus();
         return;
@@ -150,25 +196,27 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
       setState({ ...state, can_create: false, refunds: [result, ...state.refunds.filter(item => item.id !== result.id)] });
       if (response.status === 202) {
         const pending = { ...intent, refundId: result.id };
-        unresolved.current.set(intent.fingerprint, pending);
-        setUncertain(pending);
+        if (readRefundRecovery(recoveryScope, state.payment_id, false)?.key === intent.key) saveRefundRecovery(recoveryScope, pending);
+        markUncertain(pending);
       } else {
-        unresolved.current.delete(intent.fingerprint);
-        setUncertain(previous => previous?.key === intent.key ? null : previous);
+        removeRefundRecovery(recoveryScope, intent.key);
+        setUncertain(null);
         setMessage(copy.saved);
       }
-      setReview(null);
       setSelection({});
       await loadStatus();
       router.refresh();
     } catch {
-      unresolved.current.set(intent.fingerprint, intent);
-      setUncertain(intent);
-      setReview(null);
+      markUncertain(intent);
     } finally {
       requestInFlight.current = false;
       setBusy(false);
     }
+  }
+
+  function confirm() {
+    if (!review || uncertain) return;
+    void submit({ selection: review.selection, key: crypto.randomUUID(), expiresAt: Date.now() + fiscalRefundRetryWindow }, false);
   }
 
   const money = (value: string, currency: string) => formatRefundAmount(value, currency, locale === 'ru' ? 'ru-RU' : 'en-GB');
@@ -178,8 +226,8 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
   return <section className="fiscal-refunds" aria-labelledby="fiscal-refunds-title" lang={locale}>
     <h2 id="fiscal-refunds-title">{copy.title}</h2>
     {state && <>
-      {canWrite && state.can_create && currency ? <>
-        <fieldset className="fiscal-refund-lines" disabled={busy}>
+      {canWrite && state.can_create && currency && !uncertain ? <>
+        <fieldset className="fiscal-refund-lines" disabled={busy || !recoveryReady}>
           <legend>{copy.select}</legend>
           {state.lines.map((line, index) => {
             const checked = Object.hasOwn(selection, line.line_id);
@@ -203,7 +251,7 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
         </fieldset>
         {invalid && <p role="status">{copy.invalid}</p>}
         {draft && !review && <p className="fiscal-refund-total">{copy.total} <strong>{money(draft.amount, currency)}</strong></p>}
-        {!review && <button type="button" className="shop-secondary" ref={reviewButton} disabled={!draft || busy}
+        {!review && <button type="button" className="shop-secondary" ref={reviewButton} disabled={!draft || busy || !recoveryReady}
           onClick={beginReview}>{copy.review}</button>}
         {review && <div className="fiscal-refund-review" aria-labelledby="fiscal-refund-review">
           <h3 id="fiscal-refund-review" ref={reviewHeading} tabIndex={-1}>{copy.reviewTitle}</h3>
@@ -214,16 +262,16 @@ export function FiscalRefundPanel({ endpoint, initial, locale, canWrite }: {
           <p>{copy.total} <strong>{money(review.amount, currency)}</strong></p>
           <p>{copy.reviewNote}</p>
           <div className="shop-actions">
-            <button type="button" className="fiscal-refund-submit" disabled={busy} onClick={() => void submit(review)}>{copy.confirm}</button>
+            <button type="button" className="fiscal-refund-submit" disabled={busy} onClick={confirm}>{copy.confirm}</button>
             <button type="button" className="shop-secondary" disabled={busy}
               onClick={() => { editFocus.current = true; setReview(null); }}>{copy.edit}</button>
           </div>
         </div>}
-      </> : <p>{canWrite ? (state.block_reason && reasons[state.block_reason]) || copy.blocked : copy.readOnly}</p>}
-      {canWrite && uncertain && <p role="status">{copy.uncertain}</p>}
+      </> : !uncertain && <p>{canWrite ? (state.block_reason && reasons[state.block_reason]) || copy.blocked : copy.readOnly}</p>}
+      {canWrite && uncertain && <p role="status">{retryExpired ? copy.expired : copy.uncertain}</p>}
       <p className="shop-actions">
         <button type="button" className="shop-secondary" disabled={busy} onClick={() => void refresh()}>{copy.refresh}</button>
-        {canWrite && uncertain && <button type="button" className="shop-secondary" disabled={busy} onClick={() => void submit(uncertain)}>{copy.retry}</button>}
+        {canWrite && uncertain && !retryExpired && <button type="button" className="shop-secondary" disabled={busy} onClick={() => void submit(uncertain, true)}>{copy.retry}</button>}
       </p>
       {state.refunds.length > 0 && <>
         <h3>{copy.history}</h3>

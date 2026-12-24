@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { CoreError, internalCoreResponse, shopApi, type Access } from './core';
 import { fiscalRefundErrorCode, fiscalRefundOrderId, projectFiscalRefund, projectFiscalRefundState, type FiscalRefundErrorCode, type RefundSelection } from './fiscal-refund-data';
 
@@ -14,6 +15,10 @@ async function resultOf(response: Response) {
 function path(tenant: string, order: string) {
   if (!fiscalRefundOrderId(order)) throw new CoreError(400);
   return shopApi(tenant) + '/orders/' + encodeURIComponent(order) + '/fiscal-refunds';
+}
+
+export function fiscalRefundRecoveryScope(token: string, tenant: string, order: string) {
+  return createHmac('sha256', token).update(JSON.stringify(['fiscal-refund-recovery-v1', tenant, order])).digest('base64url');
 }
 
 export function canWriteFiscalRefund(shop: Access) {
