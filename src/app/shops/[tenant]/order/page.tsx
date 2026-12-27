@@ -1,3 +1,7 @@
+import { AdapterRefundPanel, CarrierShipmentPanel } from '../../../integrations/checkout-adapter-order';
+import { projectCarrierOrder } from '../../../integrations/checkout-adapter-order-data';
+import { adapterRefundScope, readAdapterRefunds } from '../../../integrations/checkout-adapter-order-server';
+import { checkoutAdaptersEnabled } from '../../../integrations/checkout-adapter-server';
 import Link from 'next/link';
 import { ActionForm } from '../../../action-form';
 import { changeShop } from '../../../actions';
@@ -120,18 +124,22 @@ export default async function OrderPage({ params, searchParams }: {
     const checkFiscalRefund = shop.role === 'owner' && !isOnPremInstallation() && !external && order.id === query.id && fiscalRefundOrderId(order.id) &&
       (order.payment_status === 'succeeded' || order.payment_status === 'refunded' || !!order.refund_summary);
     if (!checkFiscalRefund) recoveryScope = null;
-    const [shipment, packing, manualPayment, fiscalRefund] = await Promise.all([
+    const adapterEnabled = checkoutAdaptersEnabled() && matchingWebOrder;
+    const carrierOrder = adapterEnabled ? projectCarrierOrder(order.shipping) : undefined;
+    const [shipment, packing, manualPayment, adapterRefunds] = await Promise.all([
       order.channel === 'web' && order.shipping?.method === 'carrier' && order.shipping.provider === 'cdek'
         ? readShipment(tenant, order.id, token).catch(() => null) : null,
       checkPacking ? readPackingEligibility(tenant, order.id, token).catch(() => null) : null,
       checkManualPayment ? readOrderManualPayment(tenant, order.id, token).catch(() => null) : null,
-      checkFiscalRefund ? readFiscalRefunds(tenant, order.id, token, canWriteFiscalRefund(shop)).catch(error => {
-        if (error instanceof CoreError && [401, 403, 404].includes(error.status)) recoveryScope = null;
-        return null;
-      }) : null,
+      adapterEnabled && checkFiscalRefund ? readAdapterRefunds(tenant, order.id, token).catch(() => undefined) : undefined,
     ]);
+    const fiscalRefund = checkFiscalRefund && !adapterRefunds ? await readFiscalRefunds(tenant, order.id, token, canWriteFiscalRefund(shop)).catch(error => {
+      if (error instanceof CoreError && [401, 403, 404].includes(error.status)) recoveryScope = null;
+      return null;
+    }) : null;
     return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {}, shipment,
-      canWriteOrder, packing, manualPayment, fiscalRefund };
+      canWriteOrder, packing, manualPayment, fiscalRefund, adapterRefunds, carrierOrder,
+      adapterScope: adapterRefunds ? adapterRefundScope(tenant, order.id, token) : null };
   }
 
   const result = await loadOrder().catch((error: unknown) => {
@@ -140,7 +148,9 @@ export default async function OrderPage({ params, searchParams }: {
   });
   if ('error' in result) return <main><FiscalRefundRecoveryCleanup scope={recoveryScope} />
     <nav>{back()}</nav><p role="alert">{result.error}</p></main>;
-  const { shop, order, additional, external, names, shipment, canWriteOrder, packing, manualPayment, fiscalRefund } = result;
+  const { shop, order, additional, external, names, shipment, canWriteOrder, packing, manualPayment, fiscalRefund,
+    adapterRefunds, carrierOrder, adapterScope } = result;
+  const adapterEndpoint = `${shopHref(tenant)}/order/checkout-operations?${new URLSearchParams({ order_id: order.id })}`;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
   const money = new Intl.NumberFormat('ru-RU', currency
     ? { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }
@@ -198,6 +208,8 @@ export default async function OrderPage({ params, searchParams }: {
         key={JSON.stringify([tenant, order.id, packing.expiresAt])}
         action={changeShop.bind(null, tenant, 'fulfillment')} orderId={order.id} expiresAt={packing.expiresAt} />}
     </section>
+    {adapterRefunds && adapterScope && <AdapterRefundPanel key={adapterScope} initial={adapterRefunds}
+      endpoint={adapterEndpoint + '&target=refunds'} scope={adapterScope} canWrite={canWriteOrder} lang={sellerLanguage(query.lang)} />}
     {fiscalRefund ? <FiscalRefundPanel key={JSON.stringify([tenant, order.id, fiscalRefund.payment_id, recoveryScope])}
       endpoint={shopHref(tenant) + '/order/fiscal-refunds?' + new URLSearchParams({ order_id: order.id })}
       initial={fiscalRefund} locale={sellerLanguage(query.lang)} recoveryScope={recoveryScope} /> :
@@ -235,20 +247,23 @@ export default async function OrderPage({ params, searchParams }: {
         </ul>
       </>}
     </section>
-    {(shipping || order.guest_email || order.guest_phone) && <section aria-labelledby="order-receipt">
+    {((shipping && !carrierOrder) || order.guest_email || order.guest_phone) && <section aria-labelledby="order-receipt">
       <h2 id="order-receipt">Получение заказа</h2>
       <dl>
-        {deliveryMethod && <><dt>Способ получения</dt><dd>{deliveryMethod}</dd></>}
-        {cdek && !courier && <><dt>Перевозчик</dt><dd>СДЭК · тестовый профиль</dd></>}
-        {address && <><dt>{pickupPoint ? 'Адрес пункта выдачи' : 'Адрес'}</dt><dd>{address}</dd></>}
-        {pickupPoint && <><dt>Код пункта выдачи</dt><dd>{pickupPoint}</dd></>}
-        {shipping?.fee != null && <><dt>Стоимость доставки</dt>
+        {!carrierOrder && deliveryMethod && <><dt>Способ получения</dt><dd>{deliveryMethod}</dd></>}
+        {!carrierOrder && cdek && !courier && <><dt>Перевозчик</dt><dd>СДЭК · тестовый профиль</dd></>}
+        {!carrierOrder && address && <><dt>{pickupPoint ? 'Адрес пункта выдачи' : 'Адрес'}</dt><dd>{address}</dd></>}
+        {!carrierOrder && pickupPoint && <><dt>Код пункта выдачи</dt><dd>{pickupPoint}</dd></>}
+        {!carrierOrder && shipping?.fee != null && <><dt>Стоимость доставки</dt>
           <dd>{cdek ? deliveryRubles.format(Number(shipping.fee)) : price(shipping.fee)}</dd></>}
         {order.guest_email && <><dt>Почта</dt><dd>{order.guest_email}</dd></>}
         {order.guest_phone && <><dt>Телефон</dt><dd>{order.guest_phone}</dd></>}
       </dl>
     </section>}
-    {shipment && <ShipmentPanel key={tenant + '/' + order.id} initial={shipment}
+    {carrierOrder && <CarrierShipmentPanel key={tenant + '/' + order.id} initial={carrierOrder}
+      endpoint={adapterEndpoint + '&target=shipments'} canWrite={canWriteOrder} lang={sellerLanguage(query.lang)}
+      orderItems={order.items.map(({ offer_id, title, sku }) => ({ offer_id, title, sku }))} />}
+    {shipment && !carrierOrder && <ShipmentPanel key={tenant + '/' + order.id} initial={shipment}
       endpoint={`${shopHref(tenant)}/order/shipment?${new URLSearchParams({ order_id: order.id })}`}
       canWrite={shop.operations.includes('orders.write')}
       canCreate={['paid', 'packed'].includes(order.status) && order.payment_status === 'succeeded' &&

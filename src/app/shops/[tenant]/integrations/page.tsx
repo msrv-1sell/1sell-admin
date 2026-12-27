@@ -1,3 +1,4 @@
+import { checkoutAdaptersEnabled } from '../../../integrations/checkout-adapter-server';
 import Link from 'next/link';
 import { checkAccess, core, CoreError, sellerToken, shopApi, shopHref } from '../../../core';
 import { appearanceCopy } from '../../../appearance-copy';
@@ -192,6 +193,9 @@ export default async function IntegrationsPage({ params, searchParams }: {
     {setup && <a href={sellerLanguagePath(`${href}?step=${setup}#first-steps`, locale)}>{center.setupBack}</a>}
     {canSeeStorefronts && <Link href={appearanceHref} prefetch={false}>{copy.storefronts}</Link>}
     {!unified && <Link href={`${route}?${paramsFor}&center=1`}>{center.title}</Link>}
+    {canIntegrate && checkoutAdaptersEnabled() && <Link href={sellerLanguagePath(href + '/checkout-adapters', locale)} prefetch={false}>
+      {locale === 'ru' ? 'Оплата, доставка и упаковка' : 'Payments, shipping and packaging'}
+    </Link>}
   </nav>;
   const catalogLinks = onPrem && <ExtensionCatalogLinks locale={locale} />;
   const profiles = canIntegrate && <section className="integration-profiles" aria-labelledby="checkout-profile-title">

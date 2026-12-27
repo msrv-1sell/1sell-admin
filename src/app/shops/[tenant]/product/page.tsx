@@ -5,6 +5,9 @@ import { readCatalogAssistant } from '../../../catalog-assistant-server';
 import { checkAccess, core, CoreError, failure, offset, sellerToken, shopApi, shopHref, shopPageFilters, type CatalogGallery, type CatalogSpecifications, type ShopPageQuery } from '../../../core';
 import { CatalogGalleryEditor } from './catalog-gallery';
 import { CatalogSpecificationsEditor } from './catalog-specifications';
+import { OfferMetricsEditor } from '../../../integrations/checkout-adapter-form';
+import { checkoutAdaptersEnabled } from '../../../integrations/checkout-adapter-server';
+import { projectMetrics } from '../../../integrations/checkout-adapter-data';
 import { CatalogAssistantPanel } from './assistant/panel';
 import { legalAiUnavailable, sellerLegalPolicy } from '../../../seller-onboarding-legal';
 import { sellerLanguage, sellerText } from '../../../seller-language';
@@ -21,6 +24,7 @@ type Variant = {
   size: string | null;
   photo_url: string | null;
   gallery: CatalogGallery;
+  logistics?: unknown;
 };
 
 type Product = {
@@ -164,6 +168,8 @@ export default async function ProductPage({ params, searchParams }: {
                     <CatalogGalleryEditor initial={variant.gallery} label={`Галерея ${variant.sku}`} externalId={product.external_id}
                       offerId={variant.id} upload={uploadPhoto} save={saveGallery} />
                   </details>
+                  {checkoutAdaptersEnabled() && <OfferMetricsEditor offer={variant.id} lang={language}
+                    initial={projectMetrics(variant.logistics)} endpoint={shopHref(tenant) + '/checkout-adapters/settings?target=metrics'} />}
                 </td>}
               </tr>;
             })}</tbody>
