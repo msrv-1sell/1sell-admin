@@ -107,3 +107,40 @@ test('seller parcels project saved dimensions, weights and quantities independen
   assert.deepEqual(malformed.parcels, []);
   assert.deepEqual(malformed.shipments[0].actions, ['create']);
 });
+
+test('profile currency scales come only from the server and keep a zero scale', () => {
+  const merchant = { contract: profiles.adapterContract, kind: 'shipping', adapter_id: 'merchant-delivery',
+    adapter_version: '0.1.0.dev1', mode: 'test', title: 'Merchant delivery', countries: ['RU', 'JP'],
+    currencies: ['RUB', 'JPY', 'EUR'], fields: [{ id: 'fee', title: 'Fee', type: 'integer', required: true }] };
+  const response = { contract: profiles.adapterContract, adapters: [merchant], profiles: [] };
+  assert.equal(profiles.projectProfiles(response).currency_scales, undefined);
+  assert.deepEqual(profiles.projectProfiles({ ...response,
+    currency_scales: { RUB: 2, JPY: 0, EUR: '2', USD: 2 },
+  }).currency_scales, { RUB: 2, JPY: 0 });
+  assert.deepEqual(profiles.projectProfiles({ ...response, currency_scales: { RUB: -1, EUR: 3 } }).currency_scales, {});
+});
+
+test('regular delivery and pickup do not have carrier operations, even when the fee is zero', () => {
+  for (const method of ['delivery', 'pickup', null]) {
+    assert.equal(order.hasNoCarrierShipment({ method, address: null, fee: '0.00' }), true);
+  }
+  assert.equal(order.hasNoCarrierShipment(null), true);
+  assert.equal(order.hasNoCarrierShipment({ method: 'delivery', address: 'Example', fee: '120',
+    money: { currency: 'JPY', scale: 0, minor_units: 120 } }), true);
+  for (const malformed of [undefined, {}, { method: 'carrier' }, { method: 'pickup', address: null },
+    { method: 'delivery', address: {}, fee: 0 }, { method: 'delivery', address: null, fee: null, money: {} }]) {
+    assert.equal(order.hasNoCarrierShipment(malformed), false);
+  }
+});
+
+test('seller order exact totals and line prices honor the saved zero scale', () => {
+  const yen = order.sellerOrderMoney({ currency: 'JPY', scale: 0, minor_units: 1320 });
+  assert.equal(order.formatAdapterMoney(yen, 'ru-RU'), '1\u00a0320\u00a0¥');
+  assert.equal(order.formatAdapterMoney(order.sellerItemMoney('1200.00', yen), 'ru-RU'), '1\u00a0200\u00a0¥');
+  assert.equal(order.sellerItemMoney('1200.01', yen), undefined);
+  const rubles = order.sellerOrderMoney({ currency: 'RUB', scale: 2, minor_units: 192598 }, 'RUB');
+  assert.equal(order.formatAdapterMoney(rubles, 'ru-RU'), '1\u00a0925,98\u00a0₽');
+  assert.equal(order.sellerItemMoney('1499.9900', rubles).minor_units, 149999);
+  assert.equal(order.sellerOrderMoney({ currency: 'JPY', minor_units: 1320 }), undefined);
+  assert.equal(order.sellerOrderMoney(yen, 'RUB'), undefined);
+});

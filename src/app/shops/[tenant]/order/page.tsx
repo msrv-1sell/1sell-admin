@@ -1,5 +1,5 @@
 import { AdapterRefundPanel, CarrierShipmentPanel } from '../../../integrations/checkout-adapter-order';
-import { projectCarrierOrder } from '../../../integrations/checkout-adapter-order-data';
+import { formatAdapterMoney, projectCarrierOrder, sellerItemMoney, sellerOrderMoney } from '../../../integrations/checkout-adapter-order-data';
 import { adapterRefundScope, readAdapterRefunds } from '../../../integrations/checkout-adapter-order-server';
 import { checkoutAdaptersEnabled } from '../../../integrations/checkout-adapter-server';
 import Link from 'next/link';
@@ -33,6 +33,7 @@ type SellerOrderDetail = {
   status: string;
   channel: string | null;
   total: string | null;
+  money?: unknown;
   currency: string | null;
   created_at: string | null;
   payment_status: string | null;
@@ -43,6 +44,7 @@ type SellerOrderDetail = {
     method: 'delivery' | 'pickup' | 'carrier' | null;
     address: string | { display: string } | null;
     fee: string | null;
+    money?: unknown;
     provider?: 'cdek';
     pickup_point_code?: string | null;
   } | null;
@@ -152,17 +154,22 @@ export default async function OrderPage({ params, searchParams }: {
     adapterRefunds, carrierOrder, adapterScope } = result;
   const adapterEndpoint = `${shopHref(tenant)}/order/checkout-operations?${new URLSearchParams({ order_id: order.id })}`;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
-  const money = new Intl.NumberFormat('ru-RU', currency
+  const exactTotal = sellerOrderMoney(order.money, currency);
+  const legacyMoney = new Intl.NumberFormat('ru-RU', currency
     ? { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }
     : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const price = (amount: string | null) => amount === null ? '—' : money.format(Number(amount));
-  const items = order.items.map(item => ({
-    title: item.title ?? item.offer_id,
-    sku: item.sku ?? item.offer_id,
-    quantity: quantity.format(Number(item.qty)),
-    price: price(item.price),
-  }));
+  const price = (amount: string | null) => amount === null ? '—' : legacyMoney.format(Number(amount));
+  const items = order.items.map(item => {
+    const exact = sellerItemMoney(item.price, exactTotal);
+    return {
+      title: item.title ?? item.offer_id,
+      sku: item.sku ?? item.offer_id,
+      quantity: quantity.format(Number(item.qty)),
+      price: exact ? formatAdapterMoney(exact, 'ru-RU') : price(item.price),
+    };
+  });
   const { shipping } = order;
+  const shippingMoney = sellerOrderMoney(shipping?.money, exactTotal?.currency ?? currency);
   const carrier = shipping?.method === 'carrier';
   const cdek = carrier && shipping?.provider === 'cdek';
   const pickupPoint = cdek ? shipping.pickup_point_code : null;
@@ -195,7 +202,7 @@ export default async function OrderPage({ params, searchParams }: {
           <dt>Оплата</dt><dd>{paymentLabels[order.payment_status] ?? order.payment_status}</dd>
         </>}
         <RefundRows summary={order.refund_summary} />
-        <dt>Итого</dt><dd>{price(order.total)}</dd>
+        <dt>Итого</dt><dd>{exactTotal ? formatAdapterMoney(exactTotal, 'ru-RU') : price(order.total)}</dd>
       </dl>
       {next && canWriteOrder && <ActionForm
         action={changeShop.bind(null, tenant, 'fulfillment')}
@@ -254,8 +261,9 @@ export default async function OrderPage({ params, searchParams }: {
         {!carrierOrder && cdek && !courier && <><dt>Перевозчик</dt><dd>СДЭК · тестовый профиль</dd></>}
         {!carrierOrder && address && <><dt>{pickupPoint ? 'Адрес пункта выдачи' : 'Адрес'}</dt><dd>{address}</dd></>}
         {!carrierOrder && pickupPoint && <><dt>Код пункта выдачи</dt><dd>{pickupPoint}</dd></>}
-        {!carrierOrder && shipping?.fee != null && <><dt>Стоимость доставки</dt>
-          <dd>{cdek ? deliveryRubles.format(Number(shipping.fee)) : price(shipping.fee)}</dd></>}
+        {!carrierOrder && (shippingMoney || shipping?.fee != null) && <><dt>Стоимость доставки</dt>
+          <dd>{shippingMoney ? formatAdapterMoney(shippingMoney, 'ru-RU')
+            : cdek ? deliveryRubles.format(Number(shipping?.fee)) : price(shipping?.fee ?? null)}</dd></>}
         {order.guest_email && <><dt>Почта</dt><dd>{order.guest_email}</dd></>}
         {order.guest_phone && <><dt>Телефон</dt><dd>{order.guest_phone}</dd></>}
       </dl>

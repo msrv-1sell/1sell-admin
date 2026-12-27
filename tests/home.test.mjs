@@ -1263,7 +1263,9 @@ test('seller order detail renders refunds from each authorized Core response', a
     '../../../integrations/local-registry': { orderChannelNames: async () => ({}) },
     '../../../integrations/cdek-shipment-server': { readShipment: async () => null },
     '../../../integrations/checkout-adapter-order': {},
-    '../../../integrations/checkout-adapter-order-data': {},
+    '../../../integrations/checkout-adapter-order-data': await load('../src/app/integrations/checkout-adapter-order-data.ts', {
+      './checkout-adapter-data': await load('../src/app/integrations/checkout-adapter-data.ts', {}),
+    }),
     '../../../integrations/checkout-adapter-order-server': {},
     '../../../integrations/checkout-adapter-server': { checkoutAdaptersEnabled: () => false },
     '../../../sync-detail-data': syncDetailData,

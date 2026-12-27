@@ -6,6 +6,7 @@ import { sellerLanguage, sellerLanguagePath, sellerText, type SellerLanguage } f
 import { SellerAgentPanel } from '../../seller-agent-panel';
 import { canManageSyncRetries } from '../../agent-panel-data';
 import { integrationOperation } from '../../integrations/registry';
+import { formatAdapterMoney, sellerOrderMoney } from '../../integrations/checkout-adapter-order-data';
 import { orderChannelNames } from '../../integrations/local-registry';
 import { additionalOrderReadChannels, canReadOrderSource, externalOrderAmount, orderReadFilter, orderSourceLabel } from '../../order-channels';
 import { SyncReport, type SyncData } from '../../sync-report';
@@ -33,7 +34,7 @@ type Product = {
   primary_category_path: string | null; min_price: string | null;
 };
 type CatalogCategory = { value: string; title: string; path: string | null };
-type Order = { id: string; status: string; total: string | number | null; currency?: string | null; channel: string | null; created_at: string };
+type Order = { id: string; status: string; total: string | number | null; currency?: string | null; money?: unknown; channel: string | null; created_at: string };
 type Staff = { user_id: number; email: string; revoked_at: string | null };
 type PublishedSaleTerms = {
   version: string | null;
@@ -369,8 +370,11 @@ export default async function ShopPage({ params, searchParams }: {
         {orders.data?.map(order => {
           const external = order.channel !== null && additional.includes(order.channel);
           const next = external ? null : nextFulfillment(order.status, order.channel);
-          const total = external ? externalOrderAmount(order.total, order.currency)
-            : order.total == null ? '—' : rubles.format(Number(order.total));
+          const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
+          const exact = sellerOrderMoney(order.money, currency);
+          const total = exact ? formatAdapterMoney(exact, 'ru-RU')
+            : currency || external ? externalOrderAmount(order.total, currency)
+              : order.total == null ? '—' : rubles.format(Number(order.total));
           return <details key={order.id}>
             <summary>{order.id} · {orderStatusLabel(order.status)} · {total}</summary>
             <p>{orderSourceLabel(order.channel, names)} · <time dateTime={order.created_at}>{orderDate.format(new Date(order.created_at))} UTC</time></p>

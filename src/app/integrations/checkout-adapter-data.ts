@@ -35,7 +35,8 @@ export type Profile = AdapterPin & {
   profile_id: string; version: string; country: string; currency: string; disabled: boolean; settings: Record<string, SettingValue>;
 };
 type ProfileData = Pick<Profile, 'country' | 'currency' | 'settings'> & { secrets: Record<string, string> };
-export type Profiles = { adapters: Adapter[]; profiles: Profile[] };
+export type CurrencyScale = 0 | 1 | 2;
+export type Profiles = { adapters: Adapter[]; profiles: Profile[]; currency_scales?: Record<string, CurrencyScale> };
 
 function pin(value: Record<string, unknown>): AdapterPin | undefined {
   const { kind, adapter_id, adapter_version } = value;
@@ -119,7 +120,16 @@ export function projectProfiles(raw: unknown): Profiles | undefined {
     const profile = projectProfile(rawProfile, adapter);
     return profile ? [profile] : [];
   });
-  return unique(profiles, profile => profile.profile_id) ? { adapters, profiles } : undefined;
+  if (!unique(profiles, profile => profile.profile_id)) return;
+  const rawScales = record(value.currency_scales);
+  if (!rawScales) return { adapters, profiles };
+  const supported = new Set(adapters.flatMap(adapter => adapter.currencies));
+  const currency_scales: Record<string, CurrencyScale> = {};
+  for (const currency of supported) {
+    const scale = rawScales[currency];
+    if (scale === 0 || scale === 1 || scale === 2) currency_scales[currency] = scale;
+  }
+  return { adapters, profiles, currency_scales };
 }
 
 export function parseProfileData(adapter: Adapter, raw: unknown): ProfileData | undefined {

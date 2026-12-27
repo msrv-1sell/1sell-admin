@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { axes, pinKey, projectMetrics, projectPackaging, type Adapter, type Box, type Field, type Metrics, type PackagingState, type Profiles } from './checkout-adapter-data';
+import { axes, pinKey, projectMetrics, projectPackaging, type Adapter, type Box, type CurrencyScale, type Field, type Metrics, type PackagingState, type Profiles } from './checkout-adapter-data';
 import type { SellerLanguage } from '../seller-language';
 
 export async function adapterPost(endpoint: string, body: object, key?: string) {
@@ -40,6 +40,25 @@ function SettingField({ field, value, lang }: { field: Field; value?: string | n
       min={field.type === 'integer' ? -(2 ** 31) : undefined} max={field.type === 'integer' ? 2 ** 31 - 1 : undefined}
       maxLength={512} defaultValue={typeof value === 'boolean' ? undefined : value} />
   </label>;
+}
+
+function ProfileCurrency({ currencies, initial, scales, lang }: {
+  currencies: string[]; initial?: string; scales?: Record<string, CurrencyScale>; lang: SellerLanguage;
+}) {
+  const [currency, setCurrency] = useState(initial ?? currencies[0]);
+  const scale = scales?.[currency];
+  const label = lang === 'ru' ? 'Валюта' : 'Currency';
+  return <div>
+    <label>{label} <select name="currency" value={currency} onChange={event => setCurrency(event.target.value)}
+      aria-describedby={scale === undefined ? undefined : 'checkout-profile-currency-scale'}>
+      {currencies.map(code => <option key={code}>{code}</option>)}
+    </select></label>
+    {scale !== undefined && <small id="checkout-profile-currency-scale" aria-live="polite">
+      {lang === 'ru'
+        ? `1 ${currency} = ${10 ** scale} мин. ед.`
+        : `1 ${currency} = ${10 ** scale} minor ${scale === 0 ? 'unit' : 'units'}.`}
+    </small>}
+  </div>;
 }
 
 export function AdapterProfilesEditor({ initial, endpoint, lang }: { initial: Profiles; endpoint: string; lang: SellerLanguage }) {
@@ -149,9 +168,8 @@ export function AdapterProfilesEditor({ initial, endpoint, lang }: { initial: Pr
           <label>{t('Страна', 'Country')} <select name="country" defaultValue={profile?.country}>
             {adapter.countries.map(country => <option key={country}>{country}</option>)}
           </select></label>
-          <label>{t('Валюта', 'Currency')} <select name="currency" defaultValue={profile?.currency}>
-            {adapter.currencies.map(currency => <option key={currency}>{currency}</option>)}
-          </select></label>
+          <ProfileCurrency currencies={adapter.currencies} initial={profile?.currency}
+            scales={adapter.fields.some(field => field.type === 'integer') ? data.currency_scales : undefined} lang={lang} />
           {adapter.fields.map(field => <SettingField key={field.id} field={field} value={profile?.settings[field.id]} lang={lang} />)}
         </fieldset>
         <div className="profile-actions">

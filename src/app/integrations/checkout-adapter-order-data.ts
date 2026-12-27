@@ -47,6 +47,33 @@ export function formatAdapterMoney(value: Money, locale: string) {
     part.type === 'fraction' ? String(units % base).padStart(places, '0') : part.value).join('');
 }
 
+export function sellerOrderMoney(value: unknown, expectedCurrency?: string | null): Money | undefined {
+  const part = record(value);
+  if (!part || typeof part.scale !== 'number') return;
+  const amount = money(part);
+  if (amount && (!expectedCurrency || amount.currency === expectedCurrency)) return amount;
+}
+
+export function sellerItemMoney(amount: string | null, reference: Money | undefined): Money | undefined {
+  if (!reference || amount === null) return;
+  // Normalize only trailing zeroes added by the database's fixed decimal scale.
+  const precision = amount.indexOf('.');
+  const input = precision < 0 ? amount : amount.replace(/0+$/, '').replace(/\.$/, '');
+  const units = minorUnits(input, reference);
+  if (units !== undefined) return { ...reference, minor_units: units };
+}
+
+export function hasNoCarrierShipment(value: unknown): boolean {
+  if (value === null) return true;
+  const shipping = record(value);
+  if (!shipping || (shipping.method !== 'delivery' && shipping.method !== 'pickup' && shipping.method !== null)) return false;
+  const address = shipping.address;
+  const fee = shipping.fee;
+  return (address === null || typeof address === 'string') &&
+    (fee === null || (typeof fee === 'string' && /^\d+(?:\.\d+)?$/.test(fee))) &&
+    (shipping.money == null || sellerOrderMoney(shipping.money) !== undefined);
+}
+
 function displayMoney(value: unknown, currency: string, amount: unknown): Money | undefined {
   const exact = money(value);
   if (exact) return exact.currency === currency ? exact : undefined;
