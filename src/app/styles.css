@@ -136,6 +136,7 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 .seller-entry button:disabled { opacity: .65; cursor: default; }
 .seller-entry form { margin-block: .65rem; }
 .seller-entry :is(li, label, button) { overflow-wrap: anywhere; }
+.profile-email { font-size: 1.15rem; overflow-wrap: anywhere; }
 .seller-legal p { margin: 0; font-weight: 600; }
 .seller-legal-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem 1rem; }
 .seller-legal .seller-legal-version { min-width: 0; overflow-wrap: anywhere; color: #43566f; font-size: .9rem; font-weight: 400; }

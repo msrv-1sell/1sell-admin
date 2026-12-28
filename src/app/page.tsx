@@ -55,6 +55,7 @@ export default async function HomePage({ searchParams }: {
         <button type="submit">{t('Выйти', 'Sign out')}</button>
       </form>}
       {shops && <>
+        <Link href={sellerLanguagePath('/me', language)} prefetch={false}>{t('Мой профиль', 'My profile')}</Link>
         <h2>{t('Ваши магазины', 'Your shops')}</h2>
         {shops.length ? <ul>{shops.map(({ tenant_id, name, role }) => (
           <li key={tenant_id}><Link href={sellerLanguagePath(shopHref(tenant_id), language)}>{name}</Link> · {role === 'owner' ? t('Владелец', 'Owner') : t('Сотрудник', 'Staff')}</li>

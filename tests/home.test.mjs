@@ -864,6 +864,44 @@ test('seller BFF enforces the shop boundary and minimizes PSP and export request
     assert.equal(calls.length, end);
     assert.ok(calls.slice(start).every(([method, , body]) => method === 'GET' && body === undefined));
   });
+
+  await t.test('profile reads only the current session, without query selectors or prefetch', async () => {
+    const { default: ProfilePage } = await load('../src/app/me/page.tsx', {
+      '../core': core, '../actions': actions, '../seller-language': language, 'react/jsx-runtime': jsxRuntime,
+      'next/link': { default: ({ prefetch, ...props }) => {
+        assert.equal(prefetch, false);
+        return createElement('a', props);
+      } },
+    });
+    const render = async (lang = 'ru') => renderToStaticMarkup(await ProfilePage({
+      searchParams: Promise.resolve({ lang, tenant: 'another', id: '99', email: 'other@example.invalid' }),
+    }));
+    cookie = undefined;
+    const start = calls.length;
+    assert.match(await render('en'), /href="\/\?lang=en">Sign in</);
+    assert.equal(calls.length, start);
+    const profiles = [
+      { email: 'first@example.invalid', is_confirmed: true },
+      { email: 'second@example.invalid', is_confirmed: false },
+    ];
+    for (const [i, account] of profiles.entries()) {
+      cookie = { value: 'session-value-' + i };
+      reply = () => Response.json({ ...account, id: 76, extra: 'internal-data' });
+      const html = await render(i ? 'en' : 'ru');
+      assert.deepEqual(calls.at(-1), ['GET', '/api/v1/auth/me', undefined, 'Bearer ' + cookie.value]);
+      assert.ok(html.includes(account.email) && !html.includes(profiles[1 - i].email));
+      assert.ok(html.includes(i ? 'Email not verified' : 'Почта подтверждена'));
+      assert.doesNotMatch(html, /internal-data|session-value|other@example/);
+    }
+    reply = () => Response.json({ email: profiles[0].email });
+    assert.match(await render(), /Нет данных о подтверждении почты/);
+    for (const [status, message] of [[401, 'Войти снова'], [403, 'Доступ запрещён.'], [500, 'Сервис временно недоступен.']]) {
+      reply = () => Response.json(profiles[0], { status });
+      const denied = await render();
+      assert.ok(denied.includes(message));
+      assert.doesNotMatch(denied, /@example|session-value|profile-email/);
+    }
+  });
 });
 
 test('paid status gives only verified terms before the applicable deadline', async () => {

@@ -178,6 +178,7 @@ export default async function ShopPage({ params, searchParams }: {
       <ShopFragment key={tenant + ':' + (selectedSetupStep ?? '')} />
       <nav className="shop-topbar" lang={language} aria-label={t('Учётная запись', 'Account')}>
         <Link href={shopsHref}>{t('Мои магазины', 'My shops')}</Link>
+        <Link href={sellerLanguagePath('/me', language)} prefetch={false}>{t('Мой профиль', 'My profile')}</Link>
         {hasLegalReceipt && <Link href={sellerLanguagePath(href + '/legal-receipt', language)} prefetch={false}>
           {t('Квитанция подключения', 'Onboarding receipt')}</Link>}
         <form action={logout}>
