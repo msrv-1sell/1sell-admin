@@ -182,6 +182,8 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
   .order-items-list dd { margin: 0; }
 }
 .product-description { white-space: pre-wrap; }
+.product-description-preview { overflow-wrap: anywhere; }
+.product-description-preview table { display: block; overflow-x: auto; overflow-wrap: normal; }
 .variant-photo { display: block; object-fit: cover; border-radius: .25rem; margin-block: .4rem; }
 .catalog-gallery ol { list-style: none; padding: 0; }
 .catalog-gallery li { display: flex; align-items: start; gap: .6rem; padding-block: .4rem; }

@@ -5,6 +5,7 @@ import { readCatalogAssistant } from '../../../catalog-assistant-server';
 import { checkAccess, core, CoreError, failure, offset, sellerToken, shopApi, shopHref, shopPageFilters, type CatalogGallery, type CatalogSpecifications, type ShopPageQuery } from '../../../core';
 import { CatalogGalleryEditor } from './catalog-gallery';
 import { CatalogSpecificationsEditor } from './catalog-specifications';
+import { ProductDescription } from './product-description';
 import { OfferMetricsEditor } from '../../../integrations/checkout-adapter-form';
 import { checkoutAdaptersEnabled } from '../../../integrations/checkout-adapter-server';
 import { projectMetrics } from '../../../integrations/checkout-adapter-data';
@@ -31,6 +32,7 @@ type Product = {
   external_id: string;
   title: string;
   description_md: string | null;
+  description_html?: string | null;
   specifications: CatalogSpecifications;
   gallery: CatalogGallery;
   variants: Variant[];
@@ -101,7 +103,7 @@ export default async function ProductPage({ params, searchParams }: {
     <nav>{back}</nav>
     <h1>{product.title}</h1>
     <p>Внешний ID <code>{product.external_id}</code></p>
-    {product.description_md && <p className="product-description">{product.description_md}</p>}
+    <ProductDescription markdown={product.description_md} html={product.description_html} language={language} />
     {assistant?.kind === 'ready' && <CatalogAssistantPanel key={JSON.stringify([tenant, product.external_id])} state={assistant.state}
       endpoint={shopHref(tenant) + '/product/assistant'} externalId={product.external_id} remaining={assistant.remaining} language={language}
       description={product.description_md} specifications={product.specifications} gallery={product.gallery} />}

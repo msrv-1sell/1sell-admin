@@ -33,6 +33,24 @@ const agentPanelData = await load('../src/app/agent-panel-data.ts', {});
 const utcWireDate = await load('../src/app/utc-wire-date.ts', {});
 const language = await load('../src/app/seller-language.ts', {});
 
+test('seller product preview renders only Core HTML and keeps Markdown as text for older responses', async () => {
+  const { ProductDescription } = await load('../src/app/shops/[tenant]/product/product-description.tsx', {
+    'react/jsx-runtime': jsxRuntime, '../../../seller-language': language,
+  });
+  const preview = props => renderToStaticMarkup(createElement(ProductDescription, { language: 'ru', ...props }));
+  const markdown = '**Clay** <widget>raw</widget>';
+  const html = '<p><strong>Clay</strong> raw</p>';
+  const formatted = preview({ markdown, html });
+  assert.ok(formatted.includes(html));
+  assert.match(formatted, /<details><summary>Исходный Markdown<\/summary>/);
+  assert.ok(formatted.includes('**Clay** &lt;widget&gt;raw&lt;/widget&gt;'));
+  assert.doesNotMatch(formatted, /<widget>/);
+  assert.match(preview({ markdown, html, language: 'en' }), /<summary>Markdown source<\/summary>/);
+  assert.equal(preview({ markdown }), '<p class="product-description">**Clay** &lt;widget&gt;raw&lt;/widget&gt;</p>');
+  assert.equal(preview({ markdown: null, html: null }), '');
+  assert.equal(preview({ markdown: '  ' }), '');
+});
+
 test('seller language links preserve destination parameters and fragments', () => {
   assert.equal(language.sellerLanguagePath('/shops/a?catalog=50#catalog', 'en'), '/shops/a?catalog=50&lang=en#catalog');
   assert.equal(language.sellerLanguagePath('/shops/a?lang=en&catalog=50#catalog', 'ru'), '/shops/a?lang=ru&catalog=50#catalog');
