@@ -3,6 +3,7 @@ import { CoreError, internalCoreResponse, coreResponse, shopApi } from '../core'
 import { record, safeOrderRef } from './checkout-adapter-data';
 import { hasNoCarrierShipment, projectCarrierOrder, projectRefundState } from './checkout-adapter-order-data';
 import { adapterJson, adapterPath } from './checkout-adapter-server';
+import { projectOrderFiscalState } from './order-fiscal-data';
 
 export function adapterOrderPath(tenant: string, order: string) {
   if (!safeOrderRef(order)) throw new CoreError(400);
@@ -11,6 +12,11 @@ export function adapterOrderPath(tenant: string, order: string) {
 
 export async function readAdapterRefunds(tenant: string, order: string, token: string) {
   return adapterJson(await internalCoreResponse(adapterOrderPath(tenant, order) + '/refunds', { token, timeout: 5000 }), projectRefundState);
+}
+
+export async function readOrderFiscalState(tenant: string, order: string, token: string) {
+  const response = await internalCoreResponse(adapterOrderPath(tenant, order) + '/fiscal-documents', { token, timeout: 5000 });
+  return adapterJson(response, raw => projectOrderFiscalState(raw, order));
 }
 
 export function adapterRefundScope(tenant: string, order: string, token: string) {

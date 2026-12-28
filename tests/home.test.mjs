@@ -1324,6 +1324,7 @@ test('seller order detail renders refunds from each authorized Core response', a
     }),
     '../../../integrations/checkout-adapter-order-server': {},
     '../../../integrations/checkout-adapter-server': { checkoutAdaptersEnabled: () => false },
+    '../../../integrations/order-fiscal-panel': { OrderFiscalPanel: () => assert.fail('Unexpected fiscal document panel') },
     '../../../sync-detail-data': syncDetailData,
     '../../../actions': { changeShop() {} },
     '../../../action-form': { ActionForm: ({ submit }) => createElement('button', null, submit) },

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import { sellerText, type SellerLanguage } from '../seller-language';
 import { adapterMessage, adapterPost } from './checkout-adapter-form';
 import { matches, record, uuid } from './checkout-adapter-data';
@@ -167,10 +168,12 @@ function persistRefund(scope: string, intent?: Intent) {
   } catch { return false; }
 }
 
-export function AdapterRefundPanel({ initial, endpoint, scope, lang, canWrite }: {
+export function AdapterRefundPanel({ initial, endpoint, scope, lang, canWrite, paymentReceiptCovered, coveredRefunds, hasFiscalState }: {
   initial: RefundState; endpoint: string; scope: string; lang: SellerLanguage; canWrite: boolean;
+  paymentReceiptCovered?: boolean; coveredRefunds?: string[]; hasFiscalState?: boolean;
 }) {
   const t = sellerText(lang);
+  const router = useRouter();
   const [state, setState] = useState(initial);
   const [selection, setSelection] = useState<RefundSelection>();
   const [intent, setIntent] = useState<Intent>();
@@ -218,6 +221,7 @@ export function AdapterRefundPanel({ initial, endpoint, scope, lang, canWrite }:
     if (!response.ok) throw response.status;
     const updated: RefundState = await response.json();
     setState(updated);
+    if (hasFiscalState) router.refresh();
     const previous = pendingRefund(scope);
     if (previous?.refundId && updated.refunds.some(refund => refund.refund_id === previous.refundId &&
         (refund.status === 'succeeded' || refund.status === 'failed'))) {
@@ -286,7 +290,7 @@ export function AdapterRefundPanel({ initial, endpoint, scope, lang, canWrite }:
   return <section lang={lang} className="provider-profile" aria-labelledby="adapter-refunds" aria-busy={busy}>
     <h2 id="adapter-refunds">{t('Возвраты оплаты', 'Payment refunds')}</h2>
     <p>{t('Доступно к возврату', 'Available to refund')} <strong>{format(state.remaining)}</strong></p>
-    <p>{t('Чек оплаты', 'Payment receipt')} · {state.payment_receipt_status ? statusLabels[state.payment_receipt_status] : '—'}</p>
+    {!paymentReceiptCovered && <p>{t('Чек оплаты', 'Payment receipt')} · {state.payment_receipt_status ? statusLabels[state.payment_receipt_status] : '—'}</p>}
     {editable && !selection && state.remaining.minor_units > 0 && <>
       {state.can_partial_refund && <form method="post" onSubmit={prepare}>
         <fieldset className="profile-group">
@@ -324,7 +328,8 @@ export function AdapterRefundPanel({ initial, endpoint, scope, lang, canWrite }:
       <strong>{format(refund.money)}</strong>
       <dl>
         <dt>{t('Деньги', 'Money')}</dt><dd>{statusLabels[refund.status]}</dd>
-        <dt>{t('Возвратный чек', 'Refund receipt')}</dt><dd>{refund.receipt_status ? statusLabels[refund.receipt_status] : '—'}</dd>
+        {!coveredRefunds?.includes(refund.refund_id) &&
+          <><dt>{t('Возвратный чек', 'Refund receipt')}</dt><dd>{refund.receipt_status ? statusLabels[refund.receipt_status] : '—'}</dd></>}
       </dl>
       <ul>{refund.lines.map(line => <li key={line.line_id}>{lineTitle(line.line_id)} · {line.quantity && line.line_id !== 'delivery' ? line.quantity + ' · ' : ''}{format(line.money)}</li>)}</ul>
     </li>)}</ul>}

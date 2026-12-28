@@ -532,6 +532,27 @@ th[scope="row"] { overflow-wrap: anywhere; }
 .center-platform-details { margin: .55rem 0 .9rem; color: #43566f; }
 .center-card-purpose { line-height: 1.4; font-weight: 650; }
 .provider-profile-page { max-width: 46rem; }
+
+.seller-fiscal-facts, .seller-fiscal-documents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: .75rem;
+  margin: 0 0 1rem;
+}
+.seller-fiscal-facts > div, .seller-fiscal-documents > li {
+  min-width: 0;
+  padding: .8rem 1rem;
+  border: 1px solid #cedbe9;
+  border-radius: .6rem;
+  overflow-wrap: anywhere;
+}
+.seller-fiscal-documents { padding: 0; list-style: none; }
+.seller-fiscal h4 { margin: 0 0 .45rem; }
+.seller-fiscal li dl { margin: 0; }
+.seller-fiscal dt { color: #43566f; }
+.seller-fiscal dd { margin: 0 0 .4rem; }
+.seller-fiscal dl div:last-child dd { margin-bottom: 0; }
+
 .provider-profile { overflow-wrap: anywhere; }
 .profile-summary { display: grid; justify-items: start; gap: .4rem; margin-block: 0 1rem; }
 .profile-summary p { margin: 0; }

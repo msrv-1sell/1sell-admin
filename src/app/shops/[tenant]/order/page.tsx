@@ -1,7 +1,8 @@
 import { AdapterRefundPanel, CarrierShipmentPanel } from '../../../integrations/checkout-adapter-order';
 import { formatAdapterMoney, projectCarrierOrder, sellerItemMoney, sellerOrderMoney } from '../../../integrations/checkout-adapter-order-data';
-import { adapterRefundScope, readAdapterRefunds } from '../../../integrations/checkout-adapter-order-server';
+import { adapterRefundScope, readAdapterRefunds, readOrderFiscalState } from '../../../integrations/checkout-adapter-order-server';
 import { checkoutAdaptersEnabled } from '../../../integrations/checkout-adapter-server';
+import { OrderFiscalPanel } from '../../../integrations/order-fiscal-panel';
 import Link from 'next/link';
 import { ActionForm } from '../../../action-form';
 import { changeShop } from '../../../actions';
@@ -119,28 +120,33 @@ export default async function OrderPage({ params, searchParams }: {
     const external = order.channel !== null && additional.includes(order.channel);
     const validFulfillmentId = order.id !== '.' && order.id !== '..' && !/[/\\]/.test(order.id);
     const canWriteOrder = shop.operations.includes('orders.write') && validFulfillmentId;
-    const matchingWebOrder = !external && validFulfillmentId && order.id === query.id && order.channel === 'web';
+    const matchingOrder = !external && validFulfillmentId && order.id === query.id;
+    const matchingWebOrder = matchingOrder && order.channel === 'web';
     const checkPacking = isOnPremInstallation() && matchingWebOrder && canWriteOrder &&
       shop.operations.includes('orders.read') && order.status === 'new';
     const checkManualPayment = hasManualCheckout(tenant) && matchingWebOrder && shop.operations.includes('orders.read');
     const checkFiscalRefund = shop.role === 'owner' && !isOnPremInstallation() && !external && order.id === query.id && fiscalRefundOrderId(order.id) &&
       (order.payment_status === 'succeeded' || order.payment_status === 'refunded' || !!order.refund_summary);
     if (!checkFiscalRefund) recoveryScope = null;
-    const adapterEnabled = checkoutAdaptersEnabled() && matchingWebOrder;
+    const checkoutEnabled = checkoutAdaptersEnabled();
+    const adapterEnabled = checkoutEnabled && matchingWebOrder;
+    const canReadFiscalState = checkoutEnabled && matchingOrder && shop.operations.includes('orders.read') &&
+      (order.channel === 'web' || order.channel === 'agent');
     const carrierOrder = adapterEnabled ? projectCarrierOrder(order.shipping) : undefined;
-    const [shipment, packing, manualPayment, adapterRefunds] = await Promise.all([
+    const [shipment, packing, manualPayment, adapterRefunds, fiscalState] = await Promise.all([
       order.channel === 'web' && order.shipping?.method === 'carrier' && order.shipping.provider === 'cdek'
         ? readShipment(tenant, order.id, token).catch(() => null) : null,
       checkPacking ? readPackingEligibility(tenant, order.id, token).catch(() => null) : null,
       checkManualPayment ? readOrderManualPayment(tenant, order.id, token).catch(() => null) : null,
       adapterEnabled && checkFiscalRefund ? readAdapterRefunds(tenant, order.id, token).catch(() => undefined) : undefined,
+      canReadFiscalState ? readOrderFiscalState(tenant, order.id, token).catch(() => undefined) : undefined,
     ]);
     const fiscalRefund = checkFiscalRefund && !adapterRefunds ? await readFiscalRefunds(tenant, order.id, token, canWriteFiscalRefund(shop)).catch(error => {
       if (error instanceof CoreError && [401, 403, 404].includes(error.status)) recoveryScope = null;
       return null;
     }) : null;
     return { shop, order, additional, external, names: external ? await orderChannelNames(additional) : {}, shipment,
-      canWriteOrder, packing, manualPayment, fiscalRefund, adapterRefunds, carrierOrder,
+      canWriteOrder, packing, manualPayment, fiscalRefund, adapterRefunds, carrierOrder, fiscalState,
       adapterScope: adapterRefunds ? adapterRefundScope(tenant, order.id, token) : null };
   }
 
@@ -151,7 +157,13 @@ export default async function OrderPage({ params, searchParams }: {
   if ('error' in result) return <main><FiscalRefundRecoveryCleanup scope={recoveryScope} />
     <nav>{back()}</nav><p role="alert">{result.error}</p></main>;
   const { shop, order, additional, external, names, shipment, canWriteOrder, packing, manualPayment, fiscalRefund,
-    adapterRefunds, carrierOrder, adapterScope } = result;
+    adapterRefunds, carrierOrder, adapterScope, fiscalState } = result;
+  const hasFiscalHistory = !!(fiscalState?.payment || fiscalState?.documents.length);
+  const orderFiscal = hasFiscalHistory || fiscalState?.confirmation === 'confirmed' ? fiscalState : undefined;
+  const coveredDocuments = orderFiscal?.documents.filter(document => document.registration !== 'unknown') ?? [];
+  const paymentReceiptCovered = coveredDocuments.some(document =>
+    document.paymentId === orderFiscal?.payment?.id && (document.purpose === 'sale' || document.purpose === 'prepayment'));
+  const coveredRefunds = coveredDocuments.flatMap(document => document.refundId ? [document.refundId] : []);
   const adapterEndpoint = `${shopHref(tenant)}/order/checkout-operations?${new URLSearchParams({ order_id: order.id })}`;
   const currency = order.currency && /^[A-Z]{3}$/.test(order.currency) ? order.currency : null;
   const exactTotal = sellerOrderMoney(order.money, currency);
@@ -198,7 +210,7 @@ export default async function OrderPage({ params, searchParams }: {
         {order.created_at && <>
           <dt>Создан</dt><dd><time dateTime={order.created_at}>{dates.format(new Date(order.created_at))} UTC</time></dd>
         </>}
-        {order.payment_status && <>
+        {order.payment_status && !orderFiscal?.payment && <>
           <dt>Оплата</dt><dd>{paymentLabels[order.payment_status] ?? order.payment_status}</dd>
         </>}
         <RefundRows summary={order.refund_summary} />
@@ -215,7 +227,9 @@ export default async function OrderPage({ params, searchParams }: {
         key={JSON.stringify([tenant, order.id, packing.expiresAt])}
         action={changeShop.bind(null, tenant, 'fulfillment')} orderId={order.id} expiresAt={packing.expiresAt} />}
     </section>
+    {orderFiscal && <OrderFiscalPanel state={orderFiscal} refunds={adapterRefunds?.refunds} lang={sellerLanguage(query.lang)} />}
     {adapterRefunds && adapterScope && <AdapterRefundPanel key={adapterScope} initial={adapterRefunds}
+      paymentReceiptCovered={paymentReceiptCovered} coveredRefunds={coveredRefunds} hasFiscalState={hasFiscalHistory}
       endpoint={adapterEndpoint + '&target=refunds'} scope={adapterScope} canWrite={canWriteOrder} lang={sellerLanguage(query.lang)} />}
     {fiscalRefund ? <FiscalRefundPanel key={JSON.stringify([tenant, order.id, fiscalRefund.payment_id, recoveryScope])}
       endpoint={shopHref(tenant) + '/order/fiscal-refunds?' + new URLSearchParams({ order_id: order.id })}
