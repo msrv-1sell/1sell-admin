@@ -146,10 +146,14 @@ export function projectRefundState(value: unknown): RefundState | undefined {
     can_full_refund: row.can_full_refund === true, can_partial_refund: row.can_partial_refund === true };
 }
 
-const shipmentOperations = ['create', 'reconcile', 'cancel', 'label'] as const;
+const shipmentOperations = ['create', 'reconcile', 'cancel', 'prepare_label', 'label'] as const;
 export type ShipmentOperation = typeof shipmentOperations[number];
+export const shipmentActionKinds = ['label', 'cancel'] as const;
+export type ShipmentActionKind = typeof shipmentActionKinds[number];
+const shipmentActionStatuses = ['pending', 'succeeded', 'failed', 'unknown'] as const;
+export type ShipmentActionStatus = typeof shipmentActionStatuses[number];
 export type Shipment = { shipment_id: string; status: string | null; tracking_number: string | null; actions: ShipmentOperation[];
-  parcel_ids: string[] };
+  parcel_ids: string[]; action_statuses?: Partial<Record<ShipmentActionKind, ShipmentActionStatus>> };
 export type CarrierParcel = {
   parcel_id: string;
   outer_mm: { length: number; width: number; height: number };
@@ -190,14 +194,30 @@ function projectCarrierParcels(raw: unknown): CarrierParcel[] {
   return parcels;
 }
 
+function shipmentActionStatus(value: unknown): ShipmentActionStatus | undefined {
+  return shipmentActionStatuses.find(status => status === value);
+}
+
+export function projectShipmentAction(raw: unknown, action: ShipmentActionKind) {
+  const row = record(raw);
+  const status = shipmentActionStatus(row?.status);
+  if (row?.action === action && matches(row.operation_id, uuid) && status) return { status };
+}
+
 function projectShipment(raw: unknown): Shipment | undefined {
   const row = record(raw);
   if (!row || !safeOrderRef(row.shipment_id) || !Array.isArray(row.parcel_ids) || !row.parcel_ids.length ||
       row.parcel_ids.length > 100 || !row.parcel_ids.every(safeOrderRef) || new Set(row.parcel_ids).size !== row.parcel_ids.length) return;
   const actions = Array.isArray(row.actions) ? shipmentOperations.filter(action => (row.actions as unknown[]).includes(action)) : [];
+  const statuses = record(row.action_statuses);
+  const action_statuses: Partial<Record<ShipmentActionKind, ShipmentActionStatus>> = {};
+  for (const kind of shipmentActionKinds) {
+    const status = shipmentActionStatus(statuses?.[kind]);
+    if (status) action_statuses[kind] = status;
+  }
   const text = (value: unknown) => typeof value === 'string' && value.length <= 128 ? value : null;
   return { shipment_id: row.shipment_id, status: text(row.status), tracking_number: text(row.tracking_number),
-    actions, parcel_ids: row.parcel_ids };
+    actions, parcel_ids: row.parcel_ids, ...(Object.keys(action_statuses).length ? { action_statuses } : {}) };
 }
 
 export function projectCarrierOrder(raw: unknown): CarrierOrder | undefined {

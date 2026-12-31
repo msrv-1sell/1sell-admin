@@ -92,7 +92,10 @@ function projectMethods(raw: unknown): Method[] {
 
 function projectCapabilities(raw: unknown, kind: AdapterKind): Capability[] {
   const declared = strings(raw, 16, (entry): entry is string => safeText(entry, 64)) ?? [];
-  const normalized = new Set(declared.map(flag => flag === 'payment.partial-refund' ? 'payment.refund.partial' : flag));
+  const normalized = new Set(declared);
+  if (normalized.has('payment.partial-refund')) normalized.add('payment.refund.partial');
+  if (normalized.has('shipping.cancel-async')) normalized.add('shipping.cancel');
+  if (normalized.has('shipping.label-async')) normalized.add('shipping.label');
   return (Object.keys(capabilityLabels) as Capability[]).filter(flag => flag.startsWith(kind + '.') && normalized.has(flag));
 }
 

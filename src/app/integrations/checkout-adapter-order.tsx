@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import { sellerText, type SellerLanguage } from '../seller-language';
 import { adapterMessage, adapterPost } from './checkout-adapter-form';
 import { matches, record, uuid } from './checkout-adapter-data';
-import { formatAdapterMoney, minorUnits, parseRefundSelection, type CarrierOrder, type RefundSelection, type RefundState,
-  type ShipmentOperation as Operation } from './checkout-adapter-order-data';
+import { formatAdapterMoney, minorUnits, parseRefundSelection, shipmentActionKinds, type CarrierOrder, type RefundSelection, type RefundState,
+  type ShipmentActionKind, type ShipmentOperation as Operation } from './checkout-adapter-order-data';
 
 type Notice = { text: string; error?: boolean };
 type OrderItemLabel = { offer_id: string; title: string | null; sku: string | null };
@@ -28,17 +28,34 @@ export function CarrierShipmentPanel({ initial, endpoint, canWrite, lang, orderI
   };
   const labels = {
     create: t('Оформить отправление', 'Create shipment'), reconcile: t('Сверить статус', 'Check status'),
-    cancel: t('Отменить отправление', 'Cancel shipment'), label: t('Скачать PDF-этикетку', 'Download PDF label'),
+    cancel: t('Отменить отправление', 'Cancel shipment'), prepare_label: t('Подготовить PDF-этикетку', 'Prepare PDF label'),
+    label: t('Скачать PDF-этикетку', 'Download PDF label'),
+  };
+  const actionNames = { label: t('Подготовка этикетки', 'Label preparation'), cancel: t('Отмена отправления', 'Shipment cancellation') };
+  const actionStates = {
+    pending: t('В обработке', 'In progress'), succeeded: t('Подтверждено', 'Confirmed'),
+    failed: t('Не удалось выполнить', 'Failed'), unknown: t('Требуется сверка', 'Awaiting reconciliation'),
   };
 
-  async function run(id: string, operation: Operation) {
-    if ((!canWrite && operation !== 'label') || stale || inFlight.current || (operation === 'cancel' && confirm !== id)) return;
+  async function refreshDelivery() {
+    const latest = await fetch(endpoint, { cache: 'no-store' });
+    if (!latest.ok) throw latest.status;
+    setDelivery(await latest.json());
+  }
+
+  async function run(id: string, operation: Operation | 'check_action', kind?: ShipmentActionKind) {
+    if ((!canWrite && operation !== 'label' && operation !== 'check_action') ||
+        stale || inFlight.current || (operation === 'cancel' && confirm !== id)) return;
     inFlight.current = true;
     setPending(true);
     setNotice(undefined);
     try {
       const url = endpoint + '&shipment_id=' + encodeURIComponent(id);
-      if (operation === 'label') {
+      if (operation === 'check_action' && kind) {
+        const status = await fetch(url + '&shipment_action=' + kind, { cache: 'no-store' });
+        if (!status.ok) throw status.status;
+        await refreshDelivery();
+      } else if (operation === 'label') {
         const response = await fetch(url, { cache: 'no-store' });
         if (response.status === 202) {
           setNotice({ text: t('Этикетка готовится. Повторите скачивание позже.', 'The label is being prepared. Try downloading it later.') });
@@ -53,18 +70,14 @@ export function CarrierShipmentPanel({ initial, endpoint, canWrite, lang, orderI
         link.download = 'shipment-label.pdf';
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(blob), 1000);
-      } else {
+      } else if (operation !== 'check_action') {
         setDelivery(await adapterPost(url, { action: operation }));
       }
     } catch (error) {
       setNotice({ text: adapterMessage(error, lang), error: true });
       if ([401, 403, 404].some(status => status === error)) setStale(true);
       else {
-        try {
-          const latest = await fetch(endpoint, { cache: 'no-store' });
-          if (latest.ok) setDelivery(await latest.json());
-          else setStale(true);
-        } catch { setStale(true); }
+        try { await refreshDelivery(); } catch { setStale(true); }
       }
     } finally {
       inFlight.current = false;
@@ -124,6 +137,18 @@ export function CarrierShipmentPanel({ initial, endpoint, canWrite, lang, orderI
         <dt>{t('Статус', 'Status')}</dt>
         <dd>{shipment.status ? states[shipment.status] ?? states.unknown : t('Ещё не оформлено', 'Not created yet')}</dd>
         {shipment.tracking_number && <><dt>{t('Трек-номер', 'Tracking number')}</dt><dd>{shipment.tracking_number}</dd></>}
+        {shipmentActionKinds.map(kind => {
+          const status = shipment.action_statuses?.[kind];
+          return status && <div key={kind}>
+            <dt>{actionNames[kind]}</dt>
+            <dd><span aria-live="polite">{actionStates[status]}</span>{' '}
+              {!stale && (status === 'pending' || status === 'unknown') &&
+                <button type="button" disabled={pending || confirm === shipment.shipment_id}
+                  aria-label={t('Обновить статус', 'Refresh status') + ' · ' + actionNames[kind]}
+                  onClick={() => void run(shipment.shipment_id, 'check_action', kind)}>{t('Обновить статус', 'Refresh status')}</button>}
+            </dd>
+          </div>;
+        })}
       </dl>
       {!stale && <div className="profile-actions">
         {shipment.actions.filter(action => canWrite || action === 'label').map(action => <button key={action} type="button" disabled={pending || confirm === shipment.shipment_id}

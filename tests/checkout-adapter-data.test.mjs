@@ -108,6 +108,28 @@ test('seller parcels project saved dimensions, weights and quantities independen
   assert.deepEqual(malformed.shipments[0].actions, ['create']);
 });
 
+test('asynchronous shipment actions keep status and authorization independent', () => {
+  const shipment = { shipment_id: 'parcel-1', parcel_ids: ['parcel-1'], status: 'created',
+    actions: ['prepare_label', 'cancel', 'unknown_action'],
+    action_statuses: { label: 'unknown', cancel: 'bad_status', provider_reference: 'PRIVATE' } };
+  const carrier = { delivery_mode: 'pickup_point', money: { currency: 'RUB', minor_units: 950, scale: 2 },
+    shipments: [shipment] };
+  const [projected] = order.projectCarrierOrder(carrier).shipments;
+  assert.deepEqual(projected.actions, ['cancel', 'prepare_label']);
+  assert.deepEqual(projected.action_statuses, { label: 'unknown' });
+  assert.doesNotMatch(JSON.stringify(projected), /PRIVATE/);
+  const [ready] = order.projectCarrierOrder({ ...carrier, shipments: [{ ...shipment, actions: ['label'],
+    action_statuses: { label: 'succeeded', cancel: 'pending' } }] }).shipments;
+  assert.deepEqual(ready.actions, ['label']);
+  assert.deepEqual(ready.action_statuses, { label: 'succeeded', cancel: 'pending' });
+  const raw = { operation_id: '00000000-0000-0000-0000-000000000001', action: 'label',
+    status: 'pending', action_ref: 'PRIVATE' };
+  assert.deepEqual(order.projectShipmentAction(raw, 'label'), { status: 'pending' });
+  assert.equal(order.projectShipmentAction(raw, 'cancel'), undefined);
+  assert.equal(order.projectShipmentAction({ ...raw, status: 'unproven' }, 'label'), undefined);
+  assert.equal(order.projectShipmentAction({ ...raw, operation_id: 'unbound' }, 'label'), undefined);
+});
+
 test('profile currency scales come only from the server and keep a zero scale', () => {
   const merchant = { contract: profiles.adapterContract, kind: 'shipping', adapter_id: 'merchant-delivery',
     adapter_version: '0.1.0.dev1', mode: 'test', title: 'Merchant delivery', countries: ['RU', 'JP'],
