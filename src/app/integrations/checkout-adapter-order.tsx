@@ -151,7 +151,8 @@ export function CarrierShipmentPanel({ initial, endpoint, canWrite, lang, orderI
         })}
       </dl>
       {!stale && <div className="profile-actions">
-        {shipment.actions.filter(action => canWrite || action === 'label').map(action => <button key={action} type="button" disabled={pending || confirm === shipment.shipment_id}
+        {shipment.actions.filter(action => (canWrite || action === 'label') &&
+          !(action === 'cancel' && shipment.action_statuses?.cancel)).map(action => <button key={action} type="button" disabled={pending || confirm === shipment.shipment_id}
           className={action === 'cancel' ? 'profile-danger' : action === 'create' ? 'profile-primary' : undefined}
           onClick={() => action === 'cancel' ? setConfirm(shipment.shipment_id) : void run(shipment.shipment_id, action)}>{labels[action]}</button>)}
       </div>}
