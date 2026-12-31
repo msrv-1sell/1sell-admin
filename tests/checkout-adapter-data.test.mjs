@@ -120,6 +120,26 @@ test('profile currency scales come only from the server and keep a zero scale', 
   assert.deepEqual(profiles.projectProfiles({ ...response, currency_scales: { RUB: -1, EUR: 3 } }).currency_scales, {});
 });
 
+test('checkout manifest projects method labels and known capabilities without altering available profile fields', () => {
+  const methods = [{ id: 'card', title: 'Card' }, { id: 'instant', title: 'Instant payment' }];
+  const adapter = { contract: profiles.adapterContract, kind: 'payment', adapter_id: 'fixture-pay',
+    adapter_version: '1.0.0', mode: 'test', title: 'Test acquirer', countries: ['RU'], currencies: ['RUB'],
+    fields: [{ id: 'credential', title: 'Credential', type: 'secret', required: true }],
+    methods: methods.map(method => ({ ...method, redirect_url: 'https://private.example.test/' })),
+    capabilities: ['payment.start', 'payment.partial-refund', 'payment.refund.partial', 'payment.refund',
+      'payment.fiscal-documents', 'shipping.tracking', 'future.flag'] };
+  const decode = item => profiles.projectProfiles({ contract: profiles.adapterContract, adapters: [item], profiles: [] }).adapters[0];
+  const projected = decode(adapter);
+  assert.deepEqual(projected.methods, methods);
+  assert.deepEqual(projected.capabilities, ['payment.refund', 'payment.refund.partial', 'payment.fiscal-documents']);
+  const older = decode({ ...adapter, methods: undefined, capabilities: undefined });
+  assert.deepEqual(older.fields, projected.fields);
+  assert.deepEqual(older.methods, []);
+  assert.deepEqual(older.capabilities, []);
+  assert.deepEqual(decode({ ...adapter, methods: [methods[0], methods[0]] }).methods, []);
+  assert.deepEqual(decode({ ...adapter, capabilities: ['payment.refund', { flag: 'payment.fiscal-documents' }] }).capabilities, []);
+});
+
 test('regular delivery and pickup do not have carrier operations, even when the fee is zero', () => {
   for (const method of ['delivery', 'pickup', null]) {
     assert.equal(order.hasNoCarrierShipment({ method, address: null, fee: '0.00' }), true);

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { axes, pinKey, projectMetrics, projectPackaging, type Adapter, type Box, type CurrencyScale, type Field, type Metrics, type PackagingState, type Profiles } from './checkout-adapter-data';
+import { axes, capabilityLabels, pinKey, projectMetrics, projectPackaging, type Adapter, type Box, type CurrencyScale, type Field, type Metrics, type PackagingState, type Profiles } from './checkout-adapter-data';
 import type { SellerLanguage } from '../seller-language';
 
 export async function adapterPost(endpoint: string, body: object, key?: string) {
@@ -150,6 +150,13 @@ export function AdapterProfilesEditor({ initial, endpoint, lang }: { initial: Pr
     {data.adapters.map(item => <section key={pinKey(item)} className="profile-group">
       <h3>{item.title}</h3>
       <p>{item.kind === 'payment' ? t('Оплата', 'Payment') : t('Доставка', 'Delivery')} · {t('Тестовый режим', 'Test mode')} · {item.adapter_version}</p>
+      {item.methods.length > 0 && <p>{t('Способы по манифесту', 'Methods in the manifest')}{' · '}
+        {item.methods.map(method => method.title).join(', ')}
+      </p>}
+      {item.capabilities.length > 0 && <details>
+        <summary>{t('Возможности по манифесту', 'Capabilities in the manifest')}</summary>
+        <ul>{item.capabilities.map(flag => <li key={flag}>{capabilityLabels[flag][lang === 'ru' ? 0 : 1]}</li>)}</ul>
+      </details>}
       <button type="button" disabled={busy || stale} onClick={() => select(item)}>{t('Добавить профиль', 'Add profile')}</button>
       {data.profiles.filter(entry => pinKey(entry) === pinKey(item)).map(entry => <p key={entry.profile_id}>
         {entry.country} · {entry.currency} · {entry.disabled ? t('Выключен', 'Disabled') : t('Включён', 'Enabled')}{' '}

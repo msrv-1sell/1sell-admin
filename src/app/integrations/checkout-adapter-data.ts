@@ -27,8 +27,27 @@ type FieldType = typeof fieldTypes[number];
 export type Field = { id: string; title: string; type: FieldType; required: boolean; values: string[] };
 type AdapterKind = 'payment' | 'shipping';
 type AdapterPin = { kind: AdapterKind; adapter_id: string; adapter_version: string };
+const capabilityLabels = {
+  'payment.cancel': ['Отмена платежа', 'Payment cancellation'],
+  'payment.refund': ['Возвраты', 'Refunds'],
+  'payment.refund.partial': ['Частичные возвраты', 'Partial refunds'],
+  'payment.receipt': ['Статусы чеков', 'Receipt status'],
+  'payment.fiscal-documents': ['Фискальные документы', 'Fiscal documents'],
+  'payment.fiscal-settlement': ['Чек зачёта', 'Settlement receipt'],
+  'payment.fiscal-delivery-observation': ['Статусы доставки чека', 'Receipt delivery status'],
+  'shipping.parcels': ['Грузовые места', 'Parcels'],
+  'shipping.eta': ['Сроки доставки', 'Estimated delivery times'],
+  'shipping.split': ['Несколько отправлений', 'Multiple shipments'],
+  'shipping.tracking': ['Отслеживание', 'Tracking'],
+  'shipping.cancel': ['Отмена отправления', 'Shipment cancellation'],
+  'shipping.label': ['Этикетки', 'Shipping labels'],
+} as const;
+export { capabilityLabels };
+type Capability = keyof typeof capabilityLabels;
+type Method = { id: string; title: string };
 export type Adapter = AdapterPin & {
   title: string; mode: 'test'; fields: Field[]; countries: string[]; currencies: string[];
+  methods: Method[]; capabilities: Capability[];
 };
 type SettingValue = string | number | boolean;
 export type Profile = AdapterPin & {
@@ -60,6 +79,23 @@ function projectField(raw: unknown): Field | undefined {
   return { id, title, type: fieldType, required, values };
 }
 
+function projectMethods(raw: unknown): Method[] {
+  if (!Array.isArray(raw) || raw.length > 30) return [];
+  const methods: Method[] = [];
+  for (const entry of raw) {
+    const method = record(entry);
+    if (!method || !matches(method.id, adapterId) || !safeText(method.title, 128)) return [];
+    methods.push({ id: method.id, title: method.title });
+  }
+  return unique(methods, method => method.id) ? methods : [];
+}
+
+function projectCapabilities(raw: unknown, kind: AdapterKind): Capability[] {
+  const declared = strings(raw, 16, (entry): entry is string => safeText(entry, 64)) ?? [];
+  const normalized = new Set(declared.map(flag => flag === 'payment.partial-refund' ? 'payment.refund.partial' : flag));
+  return (Object.keys(capabilityLabels) as Capability[]).filter(flag => flag.startsWith(kind + '.') && normalized.has(flag));
+}
+
 function projectAdapter(raw: unknown): Adapter | undefined {
   const value = record(raw);
   if (!value || value.contract !== adapterContract || value.mode !== 'test' || !safeText(value.title, 128)) return;
@@ -69,7 +105,8 @@ function projectAdapter(raw: unknown): Adapter | undefined {
   if (!identity || !countries?.length || !currencies?.length || !Array.isArray(value.fields) || value.fields.length > 32) return;
   const fields = value.fields.map(projectField);
   if (!fields.every(field => field !== undefined) || !unique(fields, field => field.id)) return;
-  return { ...identity, title: value.title, mode: value.mode, fields, countries, currencies };
+  return { ...identity, title: value.title, mode: value.mode, fields, countries, currencies,
+    methods: projectMethods(value.methods), capabilities: projectCapabilities(value.capabilities, identity.kind) };
 }
 
 function fieldValue(field: Field, value: unknown): value is SettingValue {
