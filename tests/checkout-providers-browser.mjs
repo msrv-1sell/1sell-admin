@@ -109,8 +109,8 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
       const payment = page.getByRole('article', { name: provider, exact: true });
       const shipping = page.getByRole('article', { name: ship, exact: true });
       assert.match(await payment.innerText(), en
-        ? /Preview[\s\S]*Built into Core[\s\S]*Create payments[\s\S]*Refund payments[\s\S]*Cancel payments/
-        : /Предпросмотр[\s\S]*Встроено в Core[\s\S]*Создание платежей[\s\S]*Возврат платежей[\s\S]*Отмена платежей/);
+        ? /Preview[\s\S]*Core adapter[\s\S]*Create payments[\s\S]*Refund payments[\s\S]*Cancel payments/
+        : /Предпросмотр[\s\S]*Подключаемый адаптер Core[\s\S]*Создание платежей[\s\S]*Возврат платежей[\s\S]*Отмена платежей/);
       assert.match(await shipping.innerText(), en ? /Quote shipping[\s\S]*Pickup points/ : /Расчёт стоимости[\s\S]*Пункты выдачи/);
       assert.equal(await profiles(profileName).locator('input, button, a').count(), 0);
       for (const [card, id] of [[payment, 'connector.yookassa'], [shipping, 'connector.cdek']]) {
