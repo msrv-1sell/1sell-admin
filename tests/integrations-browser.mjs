@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { parseRegistry } from '../src/app/integrations/registry.ts';
 import { withLocalBrowser } from './local-browser.mjs';
 
 const requests = [];
@@ -52,6 +53,10 @@ const repositories = {
 };
 const paidSlugs = ['ozon', 'wildberries', 'yandex-market'];
 await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
+  const snapshot = join(appDirectory, 'src/app/integrations/registry.json');
+  const expectedCatalog = parseRegistry(await readFile(snapshot));
+  assert.equal(expectedCatalog.status, 'ready');
+  const publicRepositoryCount = expectedCatalog.connectors.filter(card => card.repository).length;
   const errors = [];
   const catalogRequests = [];
   page.on('request', request => {
@@ -80,7 +85,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
       assert.equal(await link.getAttribute('href'), url);
       assert.equal(await link.getAttribute('rel'), 'noreferrer');
     }
-    assert.equal(await cards.getByRole('link', { name: label, exact: true }).count(), 3);
+    assert.equal(await cards.getByRole('link', { name: label, exact: true }).count(), publicRepositoryCount);
   };
   const checkPending = async locale => {
     const oneC = connector('connector.1c');
@@ -110,7 +115,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   for (const [width, height, screenshot] of [[1440, 900, process.argv[2]], [390, 844, process.argv[3]]]) {
     await page.setViewportSize({ width, height });
     await open(route);
-    assert.equal(await cards.count(), 7);
+    assert.equal(await cards.count(), expectedCatalog.connectors.length);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const ozon = page.getByRole('article', { name: 'Ozon', exact: true });
     assert.match(await ozon.innerText(), /Платный коннектор[\s\S]*Core HTTP API >=0\.1\.37 <0\.2\.0 · Connector API 1/);
@@ -236,7 +241,6 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
     assert.equal(await cards.getByRole('link', { name: listing, exact: true }).count(), 3);
   }
   await writeFile(deliveryPath, deliveryBytes);
-  const snapshot = join(appDirectory, 'src/app/integrations/registry.json');
   const data = JSON.parse(await readFile(snapshot, 'utf8'));
   const legacy = { ...data.connectors.find(item => item.id === 'connector.1c'), license: { type: 'open-source' },
     repository: 'https://github.com/example/legacy-profile' };

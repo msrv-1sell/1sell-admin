@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { connectorDelivery, parseDeliverySnapshot, parseRegistry } from '../src/app/integrations/registry.ts';
 import { withLocalBrowser } from './local-browser.mjs';
 
 const requests = [];
@@ -66,6 +67,11 @@ const stub = createServer((req, res) => {
 
 const path = '/shops/a/integrations';
 await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
+  const file = join(appDirectory, 'src/app/integrations/registry.json');
+  const catalog = parseRegistry(await readFile(file));
+  assert.equal(catalog.status, 'ready');
+  const distribution = parseDeliverySnapshot(await readFile(join(appDirectory, 'src/app/integrations/delivery.json')));
+  assert.ok(distribution);
   const javascriptErrors = [];
   const externalRequests = [];
   page.on('pageerror', error => javascriptErrors.push(error.message));
@@ -107,12 +113,18 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
         : /Предпросмотр[\s\S]*Встроено в Core[\s\S]*Создание платежей[\s\S]*Возврат платежей[\s\S]*Отмена платежей/);
       assert.match(await shipping.innerText(), en ? /Quote shipping[\s\S]*Pickup points/ : /Расчёт стоимости[\s\S]*Пункты выдачи/);
       assert.equal(await profiles(profileName).locator('input, button, a').count(), 0);
-      assert.equal(await payment.locator('input, button, a').count(), 0);
-      assert.equal(await shipping.locator('input, button, a').count(), 0);
+      for (const [card, id] of [[payment, 'connector.yookassa'], [shipping, 'connector.cdek']]) {
+        const connector = catalog.connectors.find(item => item.id === id);
+        const release = connectorDelivery(distribution, connector);
+        assert.equal(await card.locator('input, button').count(), 0);
+        const links = await card.locator('a').evaluateAll(items => items.map(link => link.getAttribute('href')));
+        assert.deepEqual(links.sort(), [connector.repository, ...Object.values(release?.listings ?? {})].sort());
+      }
       assert.doesNotMatch(await page.content(), /SYNTHETIC_IGNORED_FIELD|third-party/);
       await withoutOverflow();
-      await open(path + '?lang=' + lang + '&category=' + (en ? 'shipping' : 'payments'));
-      assert.equal(await page.getByRole('article').count(), 1);
+      const category = en ? 'shipping' : 'payments';
+      await open(path + '?lang=' + lang + '&category=' + category);
+      assert.equal(await page.getByRole('article').count(), catalog.connectors.filter(card => card.category === category).length);
       await capture('profiles-' + lang + '-' + width);
     }
   }
@@ -171,10 +183,9 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
   oldCore = true;
   await open(path);
   assert.deepEqual(await profileStates('Тестовые профили магазина'), { ЮKassa: 'Статус неизвестен', СДЭК: 'Статус неизвестен' });
-  assert.equal(await page.getByRole('article').count(), 7);
+  assert.equal(await page.getByRole('article').count(), catalog.connectors.length);
 
   oldCore = false;
-  const file = join(appDirectory, 'src/app/integrations/registry.json');
   const registry = JSON.parse(await readFile(file, 'utf8'));
   const target = registry.connectors.find(item => item.id === 'connector.cdek');
   target.name = { en: 'Forged shipping name', ru: 'Подменённое название' };
@@ -205,8 +216,11 @@ await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
 
   assert.ok(requests.some(req => req.path === '/access' && req.operation === 'integrations.manage'));
   assert.ok(requests.some(req => req.path === '/checkout-providers'));
-  assert.ok(requests.every(req => req.method === 'GET' &&
-    ['/access', '/checkout-providers', '/checkout-providers/yookassa', '/checkout-providers/cdek', '/orders/detail', '/orders/shipment'].includes(req.path)));
+  const fiscalReads = [carrierOrderId, 'carrier-door', 'carrier-door-unexpected-address', 'old-delivery', 'old-pickup']
+    .map(id => '/internal/v1/seller/shops/a/orders/' + id + '/fiscal-refunds');
+  const allowedReads = ['/access', '/checkout-providers', '/checkout-providers/yookassa', '/checkout-providers/cdek',
+    '/orders/detail', '/orders/shipment', ...fiscalReads];
+  assert.ok(requests.every(req => req.method === 'GET' && allowedReads.includes(req.path)));
   assert.deepEqual(externalRequests, []);
   assert.deepEqual(javascriptErrors, []);
   console.log('Chromium: test profiles, carrier order at 320/390/1200, RU/EN, isolation, legacy Core and forged card passed');

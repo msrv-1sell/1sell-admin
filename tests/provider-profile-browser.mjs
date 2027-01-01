@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { parseRegistry } from '../src/app/integrations/registry.ts';
 import { withLocalBrowser } from './local-browser.mjs';
 
 const SENTINEL = 'SYNTHETIC_NEVER_RETURN_';
@@ -75,7 +77,9 @@ const stub = createServer(async (req, res) => {
   return send(200, { ...profiles[tenant][provider], credentials: body.credentials });
 });
 
-await withLocalBrowser(stub, async ({ page, open, signIn }) => {
+await withLocalBrowser(stub, async ({ page, open, signIn, appDirectory }) => {
+  const registry = parseRegistry(await readFile(join(appDirectory, 'src/app/integrations/registry.json')));
+  assert.equal(registry.status, 'ready');
   const noSecrets = [];
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -115,7 +119,7 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await signIn('owner-a');
   await page.setViewportSize({ width: 390, height: 844 });
   await open('/shops/a/integrations');
-  assert.equal(await page.getByRole('article').count(), 7);
+  assert.equal(await page.getByRole('article').count(), registry.connectors.length);
   assert.equal(await page.getByRole('link', { name: 'Настроить профиль', exact: true }).count(), 2);
   assert.match(await page.getByRole('article', { name: '1С', exact: true }).innerText(), /HTTPS.*write/);
   await snapshot('catalog-ru-390');
@@ -257,11 +261,11 @@ await withLocalBrowser(stub, async ({ page, open, signIn }) => {
   await signIn('owner-a');
   oldCore = true;
   await open('/shops/a/integrations?lang=en');
-  assert.equal(await page.getByRole('article').count(), 7);
+  assert.equal(await page.getByRole('article').count(), registry.connectors.length);
   assert.equal(await page.getByRole('link', { name: 'Configure profile' }).count(), 0);
   await open(profile('cdek', 'en'));
   await alert('This Core version does not support profile management.').waitFor();
   assert.ok((await Promise.all(noSecrets)).every(Boolean));
   assert.deepEqual(errors, []);
-  console.log('Chromium: seven cards, RU/EN profiles, SKU lookup, credentials, check levels, rotation, version conflict, disable, 390/1200, two shops, revocation and Core 0.1.39 passed');
+  console.log('Chromium: catalog cards, RU/EN profiles, SKU lookup, credentials, check levels, rotation, version conflict, disable, 390/1200, two shops, revocation and Core 0.1.39 passed');
 });

@@ -79,7 +79,9 @@ test('checked-in registry is valid and 1C preview declares only supported operat
   assert.ok(!Object.hasOwn(oneC, 'repository'));
   assert.deepEqual(new Set(oneC.capabilities), new Set(['catalog.export', 'stocks.export', 'prices.export']));
   assert.deepEqual(oneC.permissions, ['write']);
-  assert.deepEqual(Object.fromEntries(entries.filter(card => card.repository).map(card => [card.id, card.repository])), repositories);
+  for (const [id, repository] of Object.entries(repositories)) {
+    assert.equal(entries.find(card => card.id === id)?.repository, repository);
+  }
   const yookassa = registry.connectors.find(item => item.id === 'connector.yookassa');
   const cdek = registry.connectors.find(item => item.id === 'connector.cdek');
   for (const card of [yookassa, cdek]) {

@@ -240,6 +240,300 @@
       },
       "status": "preview",
       "repository": "https://github.com/msrv-1sell/1sell-connector-cdek"
+    },
+    {
+      "id": "connector.alfabank",
+      "publisher": "1sell",
+      "version": "0.1.0",
+      "name": {
+        "en": "Alfa-Bank",
+        "ru": "Альфа‑Банк"
+      },
+      "category": "payments",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "payments.create",
+        "payments.refund"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-alfabank"
+    },
+    {
+      "id": "connector.dellin",
+      "publisher": "1sell",
+      "version": "0.1.1",
+      "name": {
+        "en": "Delovye Linii",
+        "ru": "Деловые Линии"
+      },
+      "category": "shipping",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "shipping.quote"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-dellin"
+    },
+    {
+      "id": "connector.dpd",
+      "publisher": "1sell",
+      "version": "0.1.1",
+      "name": {
+        "en": "DPD",
+        "ru": "DPD"
+      },
+      "category": "shipping",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "shipping.quote"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-dpd"
+    },
+    {
+      "id": "connector.paykeeper",
+      "publisher": "1sell",
+      "version": "0.1.2",
+      "name": {
+        "en": "PayKeeper",
+        "ru": "PayKeeper"
+      },
+      "category": "payments",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "payments.create",
+        "payments.refund"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-paykeeper"
+    },
+    {
+      "id": "connector.russian-post",
+      "publisher": "1sell",
+      "version": "0.1.2",
+      "name": {
+        "en": "Russian Post",
+        "ru": "Почта России"
+      },
+      "category": "shipping",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "shipping.quote"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-russian-post"
+    },
+    {
+      "id": "connector.sberbank",
+      "publisher": "1sell",
+      "version": "0.1.1",
+      "name": {
+        "en": "Sber",
+        "ru": "Сбер"
+      },
+      "category": "payments",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "payments.create",
+        "payments.refund"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-sberbank"
+    },
+    {
+      "id": "connector.tbank",
+      "publisher": "1sell",
+      "version": "0.1.2",
+      "name": {
+        "en": "T-Bank",
+        "ru": "Т‑Банк"
+      },
+      "category": "payments",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "payments.create",
+        "payments.refund"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-tbank"
+    },
+    {
+      "id": "connector.vtb-rbs",
+      "publisher": "1sell",
+      "version": "0.1.1",
+      "name": {
+        "en": "VTB RBS",
+        "ru": "ВТБ RBS"
+      },
+      "category": "payments",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "payments.create",
+        "payments.refund"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-vtb-rbs"
+    },
+    {
+      "id": "connector.yandex-delivery",
+      "publisher": "1sell",
+      "version": "0.1.1",
+      "name": {
+        "en": "Yandex Delivery",
+        "ru": "Яндекс Доставка"
+      },
+      "category": "shipping",
+      "countries": [
+        "RU"
+      ],
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "compatibility": {
+        "core": ">=0.1.47 <0.2.0",
+        "connector_api": "1"
+      },
+      "capabilities": [
+        "shipping.quote",
+        "shipping.pickup-points"
+      ],
+      "permissions": [],
+      "runtime": "core",
+      "scope": "tenant",
+      "license": {
+        "type": "open-source"
+      },
+      "status": "preview",
+      "repository": "https://github.com/msrv-1sell/1sell-connector-yandex-delivery"
     }
   ]
 }
